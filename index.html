@@ -752,8 +752,12 @@ window.KB = (function(){
 
 /* ============ موديل حقيقي: يتوصل من ⚙ (رابط Apps Script + توكن) ============ */
 window.AI_LIVE = (function(){
+  // عند النشر على المنصة: املأ القيمتين دول وبس
+  var DEFAULT_URL = '';
+  var DEFAULT_TOKEN = '';
   var cfg = {};
   try { cfg = JSON.parse(localStorage.getItem('egAiCfg') || '{}'); } catch(e){ cfg = {}; }
+  if(!cfg.url && DEFAULT_URL) cfg = { url: DEFAULT_URL, tok: DEFAULT_TOKEN };
   function esc(t){ return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
   function ask(q){
