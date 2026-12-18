@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>كود سيرفر الجمل — نسخ</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  body{margin:0;background:#0f2422;color:#eaf4f1;font-family:'Noto Kufi Arabic',sans-serif;padding:16px 12px 40px}
+  .wrap{max-width:760px;margin:0 auto}
+  h1{font-size:16px;margin:6px 0 12px;text-align:center}
+  .copy{display:block;width:100%;padding:18px;border:0;border-radius:14px;font-family:inherit;font-size:17px;font-weight:700;
+    background:linear-gradient(180deg,#e8c777,#c99a2e);color:#2a1f06;cursor:pointer;box-shadow:0 10px 24px rgba(0,0,0,.35)}
+  .copy:active{transform:scale(.99)}
+  .hint{font-size:12px;text-align:center;margin:10px 0 6px;color:#9fd8d0}
+  .open{display:block;text-align:center;font-size:13px;color:#0f2422;background:#14e0d0;border-radius:12px;padding:12px;text-decoration:none;font-weight:700;margin:12px 0}
+  pre{background:#0a1a18;border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:12px;max-height:52vh;overflow:auto;
+    direction:ltr;text-align:left;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;line-height:1.6;color:#cfe9e4;white-space:pre}
+  .ok{color:#2bd48c;font-size:12px;text-align:center;min-height:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>كود سيرفر «الجمل» — انسخه والصقه في المشروع</h1>
+  <button class="copy" id="copyBtn">انسخ الكود</button>
+  <div class="ok" id="ok"></div>
+  <a class="open" href="https://script.google.com/home/projects/13WbhUUMpbczQDBLySpExSM1EHlSa_W8jvTx0m7ohpO0Wxi4Q56Xyuawp/edit" target="_blank" rel="noopener">افتح مشروع Apps Script</a>
+  <div class="hint">١) افتح المشروع ٢) حدّد كل الكود اللي جوه Code.gs وامسحه ٣) الصق ٤) احفظ (Ctrl+S) ٥) نشر ← نشر جديد ← تطبيق ويب ← تنفيذ باسمي ← أي شخص ← السماح ٦) ابعت رابط /exec</div>
+  <pre id="code">/**
+ * «الجمل» — AI proxy for the platform (DRAFT, not deployed)
+ *
+ * Purpose: the trial page (and later the platform) calls this web app; the Gemini key
+ * never leaves Script Properties, so it is never in the public static site.
+ *
+ * DEPLOY (needs Esmail's own «السماح» click on the OAuth consent):
+ *  1. script.google.com (signed in as esmailelgaml2) → New project → paste this file.
+ *  2. Project Settings → Script properties, add:
+ *       GEMINI_KEY            = his API key from AI Studio
+ *       APP_TOKEN             = a long random string the page sends with each call
+ *       DAILY_PLATFORM_CAP    = 600      (requests for the whole platform per day)
+ *       DAILY_STUDENT_CAP     = 2        (requests per student per day)
+ *       INDEX_FILE_ID         = Drive id of the knowledge-base JSON (see buildIndex_)
+ *  3. Deploy → New deployment → Web app → Execute as: me → Who has access: anyone.
+ *     Copy the /exec URL into the page as ENDPOINT.
+ *  4. Run buildIndex_ once after adding books (it writes INDEX_FILE_ID's JSON).
+ *
+ * Knowledge base shape (built once, NOT per request):
+ *   { "books": [ { "subject":"المدني", "book":"القانون المدني", "lecture":"م10",
+ *                  "chunks":[ {"p":45,"t":"..."}, ... ] } ] }
+ * Cancelled material is dropped here, at build time, so the model never sees it.
+ */
+
+var GEMINI_MODEL = 'gemini-2.0-flash-lite';   // cheapest free-tier model
+var CACHE_SECONDS = 6 * 60 * 60;
+
+function doPost(e) {
+  try {
+    var body = JSON.parse((e &amp;&amp; e.postData &amp;&amp; e.postData.contents) || '{}');
+    var props = PropertiesService.getScriptProperties();
+
+    if (!body.token || body.token !== props.getProperty('APP_TOKEN')) {
+      return json_({ ok: false, error: 'bad_token' });
+    }
+    var q = String(body.q || '').trim();
+    if (!q) return json_({ ok: false, error: 'empty_question' });
+
+    var studentId = String(body.studentId || '').slice(0, 40) || 'anon';
+
+    // 1) cache: identical question anywhere on the platform is answered once
+    var cache = CacheService.getScriptCache();
+    var ck = 'a:' + hash_(q.toLowerCase());
+    var hit = cache.get(ck);
+    if (hit) return json_({ ok: true, answer: hit, cached: true });
+
+    // 2) quota, atomically: two caps, per student and platform-wide
+    var quota = reserveQuota_(studentId);
+    if (!quota.allowed) {
+      return json_({ ok: false, error: 'quota', fallback: 'search_and_ready_summaries' });
+    }
+
+    // 3) retrieval from the prepared index (server-side, so cancelled text is absent)
+    var chunks = retrieve_(q, 6);
+    if (!chunks.length) {
+      return json_({ ok: true, answer: 'مش لاقي الموضوع ده في كتب ومحاضرات المنصة.', grounded: false });
+    }
+
+    // 4) one model call, grounded strictly
+    var answer = askGemini_(q, chunks);
+    if (answer) cache.put(ck, answer, CACHE_SECONDS);
+    return json_({ ok: true, answer: answer, sources: chunks.map(function (c) {
+      return { subject: c.subject, book: c.book, page: c.p };
+    }) });
+  } catch (err) {
+    return json_({ ok: false, error: 'server', detail: String(err).slice(0, 200) });
+  }
+}
+
+function doGet() {
+  return json_({ ok: true, service: 'elgaml-ai-proxy', version: 1 });
+}
+
+/** Reserve one request. LockService makes the counters race-free under bursts. */
+function reserveQuota_(studentId) {
+  var props = PropertiesService.getScriptProperties();
+  var day = Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyy-MM-dd');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    var all = JSON.parse(props.getProperty('USAGE_' + day) || '{"platform":0,"students":{}}');
+    var cap = Number(props.getProperty('DAILY_PLATFORM_CAP') || 600);
+    var per = Number(props.getProperty('DAILY_STUDENT_CAP') || 2);
+    var used = Number(all.students[studentId] || 0);
+    if (all.platform &gt;= cap || used &gt;= per) return { allowed: false };
+    all.platform++;
+    all.students[studentId] = used + 1;
+    props.setProperty('USAGE_' + day, JSON.stringify(all));
+    return { allowed: true, left: per - used - 1 };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Very small keyword scorer over the prepared index. No model involved. */
+function retrieve_(q, k) {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('INDEX_FILE_ID');
+  if (!id) return [];
+  var index = JSON.parse(DriveApp.getFileById(id).getBlob().getDataAsString());
+  var terms = q.replace(/[^\u0621-\u064Aa-zA-Z0-9 ]/g, ' ').split(/\s+/)
+               .filter(function (t) { return t.length &gt; 2; });
+  var scored = [];
+  (index.books || []).forEach(function (b) {
+    (b.chunks || []).forEach(function (c) {
+      var score = 0;
+      terms.forEach(function (t) { if (c.t.indexOf(t) &gt; -1) score++; });
+      if (score) scored.push({ score: score, subject: b.subject, book: b.book, p: c.p, t: c.t });
+    });
+  });
+  scored.sort(function (a, b) { return b.score - a.score; });
+  return scored.slice(0, k);
+}
+
+function askGemini_(q, chunks) {
+  var key = PropertiesService.getScriptProperties().getProperty('GEMINI_KEY');
+  if (!key) return null;
+  var context = chunks.map(function (c) {
+    return '[' + c.subject + ' — ' + c.book + ' — ص ' + c.p + ']\n' + c.t;
+  }).join('\n\n');
+  var prompt =
+    'إنت «الجمل»، مساعد طلبة كلية الحقوق. جاوب بالمصري وبس من النص اللي تحت. ' +
+    'لو الإجابة مش في النص قول بالحرف: «مش لاقي ده في كتب ومحاضرات المنصة» وما تخترعش حاجة. ' +
+    'لو الطالب طلب إجابة امتحان، رتّبها: عناصر الإجابة، وبعدين شرح كل عنصر، وبعدين تلخيص.\n\n' +
+    'النص:\n' + context + '\n\nسؤال الطالب: ' + q;
+
+  var res = UrlFetchApp.fetch(
+    'https://generativelanguage.googleapis.com/v1beta/models/' + GEMINI_MODEL +
+    ':generateContent?key=' + encodeURIComponent(key),
+    {
+      method: 'post',
+      contentType: 'application/json',
+      muteHttpExceptions: true,
+      payload: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.3, maxOutputTokens: 1200 }
+      })
+    }
+  );
+  if (res.getResponseCode() !== 200) return null;
+  var data = JSON.parse(res.getContentText());
+  var parts = (data.candidates &amp;&amp; data.candidates[0] &amp;&amp; data.candidates[0].content &amp;&amp;
+               data.candidates[0].content.parts) || [];
+  return parts.map(function (p) { return p.text || ''; }).join('').trim() || null;
+}
+
+/**
+ * One-off: build the chunk index from Drive PDFs.
+ * Structure per ChatGPT's review: chunks follow the book's own headings, and each
+ * heading owns page-level child passages, so an answer can name the section, the book
+ * and the page. Cancelled ranges are dropped here, before anything is indexed.
+ */
+function buildIndex_() {
+  var props = PropertiesService.getScriptProperties();
+  var cancelled = JSON.parse(props.getProperty('CANCELLED_RANGES') || '[]'); // [{subject,from,to}]
+  var books = [];
+  var folders = DriveApp.getFoldersByName('كتب');
+  while (folders.hasNext()) {
+    var folder = folders.next();
+    var files = folder.getFilesByType(MimeType.PDF);
+    while (files.hasNext()) {
+      var f = files.next();
+      var pages = pdfPages_(f);                 // [{n:1, text:'...'}, ...]
+      books.push({
+        subject: folder.getName(),
+        book: f.getName().replace(/\.pdf$/i, ''),
+        sections: sectionise_(pages, folder.getName(), cancelled)
+      });
+    }
+  }
+  var blob = Utilities.newBlob(JSON.stringify({ books: books }), 'application/json', 'index.json');
+  var existing = props.getProperty('INDEX_FILE_ID');
+  if (existing) DriveApp.getFileById(existing).setContent(blob.getDataAsString());
+  else props.setProperty('INDEX_FILE_ID', DriveApp.createFile(blob).getId());
+}
+
+/** Group pages into sections that start at a heading; page numbers always survive. */
+function sectionise_(pages, subject, cancelled) {
+  var sections = [], current = null;
+  pages.forEach(function (pg) {
+    var cut = (cancelled || []).some(function (r) {
+      return r.subject === subject &amp;&amp; pg.n &gt;= r.from &amp;&amp; pg.n &lt;= r.to;
+    });
+    if (cut) return;
+    var clean = pg.text.replace(/\s+/g, ' ').trim();
+    if (clean.length &lt; 40) return;
+
+    var heading = headingOf_(pg.text);
+    if (heading || !current) {
+      current = { heading: heading || ('مادة ' + subject + ' — ص ' + pg.n), from: pg.n, to: pg.n, passages: [] };
+      sections.push(current);
+    }
+    current.to = pg.n;
+    current.passages.push({ p: pg.n, t: clean });
+  });
+  return sections;
+}
+
+/** A heading is a short, standalone first line that does not end in a full stop. */
+function headingOf_(pageText) {
+  var first = (pageText.split('\n')[0] || '').replace(/\s+/g, ' ').trim();
+  if (first.length &gt;= 6 &amp;&amp; first.length &lt;= 80 &amp;&amp; !/[.؛]$/.test(first)) return first;
+  return '';
+}
+
+function pdfPages_(file) {
+  // Drive's own text conversion: no paid OCR, works for text PDFs (his books are text).
+  var tmp = Drive.Files.insert(
+    { title: file.getName() + '.txt', mimeType: 'application/vnd.google-apps.document' },
+    file.getBlob()
+  );
+  var body = DocumentApp.openById(tmp.id).getBody();
+  var text = body.getText();
+  DriveApp.getFileById(tmp.id).setTrashed(true);
+  return text.split('\f').map(function (t, i) { return { n: i + 1, text: t }; });
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function hash_(s) {
+  var h = 0;
+  for (var i = 0; i &lt; s.length; i++) { h = (h * 31 + s.charCodeAt(i)) | 0; }
+  return String(h &gt;&gt;&gt; 0);
+}
+</pre>
+</div>
+<script>
+var code = document.getElementById('code').textContent;
+document.getElementById('copyBtn').onclick = function(){
+  var ok = document.getElementById('ok');
+  function done(){ ok.textContent = 'اتنسخ ✓ — الصقه في Code.gs'; }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(code).then(done).catch(function(){ fallback(); });
+  } else { fallback(); }
+  function fallback(){
+    var r = document.createRange(); r.selectNodeContents(document.getElementById('code'));
+    var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+    try { document.execCommand('copy'); done(); } catch(e){ ok.textContent = 'حدّد الكود بإيدك وانسخه'; }
+  }
+};
+</script>
+</body>
+</html>
