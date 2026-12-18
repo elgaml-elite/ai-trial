@@ -65,13 +65,21 @@ function doPost(e) {
     var body = JSON.parse((e &amp;&amp; e.postData &amp;&amp; e.postData.contents) || &#x27;{}&#x27;);
     var props = PropertiesService.getScriptProperties();
 
-    if (!body.token || body.token !== props.getProperty(&#x27;APP_TOKEN&#x27;)) {
-      return json_({ ok: false, error: &#x27;bad_token&#x27; });
+    // بناء الفهرس من بره: السيرفر بيستقبل الـ JSON الجاهز ويكتبه في درايف.
+    if (body.action === &#x27;putIndex&#x27; &amp;&amp; body.token &amp;&amp; body.token === props.getProperty(&#x27;APP_TOKEN&#x27;)) {
+      var blob = Utilities.newBlob(String(body.json || &#x27;&#x27;), &#x27;application/json&#x27;, &#x27;index.json&#x27;);
+      var existing = props.getProperty(&#x27;INDEX_FILE_ID&#x27;);
+      var fileId;
+      if (existing) { DriveApp.getFileById(existing).setContent(blob.getDataAsString()); fileId = existing; }
+      else { fileId = DriveApp.createFile(blob).getId(); props.setProperty(&#x27;INDEX_FILE_ID&#x27;, fileId); }
+      props.deleteProperty(&#x27;INDEX_START&#x27;);
+      return json_({ ok: true, indexFileId: fileId, bytes: blob.getDataAsString().length });
     }
+
+    var studentId = platformStudent_(body, props);
+    if (!studentId) return json_({ ok: false, error: &#x27;bad_token&#x27; });
     var q = String(body.q || &#x27;&#x27;).trim();
     if (!q) return json_({ ok: false, error: &#x27;empty_question&#x27; });
-
-    var studentId = String(body.studentId || &#x27;&#x27;).slice(0, 40) || &#x27;anon&#x27;;
 
     // 1) cache: identical question anywhere on the platform is answered once
     var cache = CacheService.getScriptCache();
@@ -92,18 +100,78 @@ function doPost(e) {
     }
 
     // 4) one model call, grounded strictly
-    var answer = askGemini_(q, chunks);
+    var gen = askGemini_(q, chunks);
+    var answer = gen.text;
     if (answer) cache.put(ck, answer, CACHE_SECONDS);
-    return json_({ ok: true, answer: answer, sources: chunks.map(function (c) {
-      return { subject: c.subject, book: c.book, heading: c.heading, page: c.p };
+    return json_({ ok: true, answer: answer, geminiError: answer ? undefined : gen.error, sources: chunks.map(function (c) {
+      return { subject: c.subject, book: c.book, kind: c.kind, heading: c.heading, page: c.p };
     }) });
   } catch (err) {
     return json_({ ok: false, error: &#x27;server&#x27;, detail: String(err).slice(0, 200) });
   }
 }
 
-function doGet() {
-  return json_({ ok: true, service: &#x27;elgaml-ai-proxy&#x27;, version: 1 });
+function doGet(e) {
+  var p = (e &amp;&amp; e.parameter) || {};
+  var props = PropertiesService.getScriptProperties();
+  if (p.token &amp;&amp; p.token === props.getProperty(&#x27;APP_TOKEN&#x27;)) {
+    // أدوات بناء الفهرس: قائمة الكتب، وتنزيل بايتات PDF واحدة واحدة.
+    if (p.action === &#x27;list&#x27;) {
+      var out = listBooks_(props).map(function (b) { return { id: b.file.getId(), name: b.name, folder: b.folder, bytes: b.file.getSize() }; });
+      return json_({ ok: true, books: out });
+    }
+    if (p.action === &#x27;find&#x27;) {
+      // مجلدات بالاسم (بحث في درايف كله) — لبناء فهرس الملخصات والملازم.
+      var found = [];
+      var it = DriveApp.getFoldersByName(String(p.name || &#x27;&#x27;));
+      while (it.hasNext()) {
+        var fd = it.next();
+        found.push({ id: fd.getId(), name: fd.getName(), path: (fd.getParents().hasNext() ? fd.getParents().next().getName() : &#x27;&#x27;) });
+      }
+      return json_({ ok: true, folders: found });
+    }
+    if (p.action === &#x27;ls&#x27; &amp;&amp; p.id) {
+      var fo = DriveApp.getFolderById(p.id);
+      var out = [];
+      var fl = fo.getFiles();
+      while (fl.hasNext()) {
+        var fi = fl.next();
+        out.push({ id: fi.getId(), name: fi.getName(), mime: String(fi.getMimeType()), bytes: fi.getSize() });
+      }
+      var subs = [];
+      var sf = fo.getFolders();
+      while (sf.hasNext()) { var s = sf.next(); subs.push({ id: s.getId(), name: s.getName() }); }
+      return json_({ ok: true, name: fo.getName(), files: out, folders: subs });
+    }
+    if (p.action === &#x27;file&#x27; &amp;&amp; p.id) {
+      var f = DriveApp.getFileById(p.id);
+      return json_({ ok: true, name: f.getName(), b64: Utilities.base64Encode(f.getBlob().getBytes()) });
+    }
+  }
+  return json_({ ok: true, service: &#x27;elgaml-ai-proxy&#x27;, version: 2 });
+}
+
+/**
+ * توكن المنصة: sid.exp.sig
+ *   sig = base64(HMAC-SHA256(sid + &#x27;|&#x27; + exp, PLATFORM_SECRET)) بحروف آمنة في الرابط.
+ * المنصة (بعد ما نوصّلها) بتوقّع توكن قصير العمر لكل طالب متحقق منه، والسيرفر هنا بيتحقق منه
+ * بدل التوكن الثابت. لو STRICT_PLATFORM_TOKEN=1 مفيش توكن ثابت خالص.
+ */
+function platformStudent_(body, props) {
+  var strict = props.getProperty(&#x27;STRICT_PLATFORM_TOKEN&#x27;) === &#x27;1&#x27;;
+  if (body.token &amp;&amp; body.token === props.getProperty(&#x27;APP_TOKEN&#x27;) &amp;&amp; !strict) {
+    return String(body.studentId || &#x27;&#x27;).slice(0, 40) || &#x27;anon&#x27;;
+  }
+  var secret = props.getProperty(&#x27;PLATFORM_SECRET&#x27;);
+  var tok = String(body.platformToken || &#x27;&#x27;);
+  if (!secret || !tok) return null;
+  var parts = tok.split(&#x27;.&#x27;);
+  if (parts.length !== 3) return null;
+  var sid = parts[0], exp = Number(parts[1]);
+  if (!sid || !exp || exp * 1000 &lt; Date.now()) return null;
+  var sig = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(sid + &#x27;|&#x27; + exp, secret)).replace(/=+$/, &#x27;&#x27;);
+  if (sig !== parts[2]) return null;
+  return sid.slice(0, 40);
 }
 
 /** Reserve one request. LockService makes the counters race-free under bursts. */
@@ -117,7 +185,11 @@ function reserveQuota_(studentId) {
     var cap = Number(props.getProperty(&#x27;DAILY_PLATFORM_CAP&#x27;) || 600);
     var per = Number(props.getProperty(&#x27;DAILY_STUDENT_CAP&#x27;) || 2);
     var used = Number(all.students[studentId] || 0);
+    // سقف عدد الجلسات في اليوم: التوكن في الصفحة عمليًا عام، فحد يقدر يلفّ على studentId جديدة.
+    var maxSessions = Number(props.getProperty(&#x27;MAX_SESSIONS_PER_DAY&#x27;) || 120);
+    var isNew = !all.students[studentId];
     if (all.platform &gt;= cap || used &gt;= per) return { allowed: false };
+    if (isNew &amp;&amp; Object.keys(all.students).length &gt;= maxSessions) return { allowed: false };
     all.platform++;
     all.students[studentId] = used + 1;
     props.setProperty(&#x27;USAGE_&#x27; + day, JSON.stringify(all));
@@ -141,10 +213,14 @@ function retrieve_(q, k) {
         var hay = normalise_(sec.heading + &#x27; &#x27; + ps.t);
         var score = 0;
         terms.forEach(function (t) { if (hay.indexOf(t) &gt; -1) score++; });
-        if (score) scored.push({
-          score: score, subject: b.subject, book: b.book,
-          heading: sec.heading, p: ps.p, t: ps.t
-        });
+        if (score) {
+          // الملخصات والملازم النصية أولى من OCR الكتب: وزن أعلى لنفس عدد الكلمات المطابقة.
+          var w = b.kind === &#x27;summary&#x27; ? 1.8 : (b.kind === &#x27;lecture&#x27; ? 1.3 : 1);
+          scored.push({
+            score: score * w, subject: b.subject, book: b.book, kind: b.kind || &#x27;book&#x27;,
+            heading: sec.heading, p: ps.p, t: ps.t
+          });
+        }
       });
     });
   });
@@ -163,8 +239,9 @@ function normalise_(t) {
 }
 
 function askGemini_(q, chunks) {
+  var lastErr = &#x27;&#x27;, hfErr = &#x27;&#x27;;
   var key = PropertiesService.getScriptProperties().getProperty(&#x27;GEMINI_KEY&#x27;);
-  if (!key) return null;
+  if (!key) return { text: null, error: &#x27;no_key&#x27; };
   var context = chunks.map(function (c) {
     return &#x27;[&#x27; + c.subject + &#x27; — &#x27; + c.book + &#x27; — &#x27; + (c.heading || &#x27;&#x27;) + &#x27; — ص &#x27; + c.p + &#x27;]\n&#x27; + c.t;
   }).join(&#x27;\n\n&#x27;);
@@ -173,6 +250,32 @@ function askGemini_(q, chunks) {
     &#x27;لو الإجابة مش في النص قول بالحرف: «مش لاقي ده في كتب ومحاضرات المنصة» وما تخترعش حاجة. &#x27; +
     &#x27;لو الطالب طلب إجابة امتحان، رتّبها: عناصر الإجابة، وبعدين شرح كل عنصر، وبعدين تلخيص.\n\n&#x27; +
     &#x27;النص:\n&#x27; + context + &#x27;\n\nسؤال الطالب: &#x27; + q;
+
+  // Hugging Face (OpenAI-compatible router): المزوّد الأساسي لو HF_TOKEN متسجّل.
+  var hfToken = PropertiesService.getScriptProperties().getProperty(&#x27;HF_TOKEN&#x27;);
+  if (hfToken) {
+    var hfModel = PropertiesService.getScriptProperties().getProperty(&#x27;HF_MODEL&#x27;) || &#x27;Qwen/Qwen2.5-7B-Instruct&#x27;;
+    var hf = UrlFetchApp.fetch(&#x27;https://router.huggingface.co/v1/chat/completions&#x27;, {
+      method: &#x27;post&#x27;,
+      contentType: &#x27;application/json&#x27;,
+      headers: { Authorization: &#x27;Bearer &#x27; + hfToken },
+      muteHttpExceptions: true,
+      payload: JSON.stringify({
+        model: hfModel,
+        messages: [{ role: &#x27;user&#x27;, content: prompt }],
+        temperature: 0.3,
+        max_tokens: 1200
+      })
+    });
+    if (hf.getResponseCode() === 200) {
+      var hj = JSON.parse(hf.getContentText());
+      var ht = (((hj.choices || [])[0] || {}).message || {}).content || &#x27;&#x27;;
+      if (String(ht).trim()) return { text: String(ht).trim(), error: &#x27;&#x27;, provider: &#x27;hf&#x27; };
+      hfErr = &#x27;hf empty&#x27;;
+    } else {
+      hfErr = &#x27;hf HTTP &#x27; + hf.getResponseCode() + &#x27; &#x27; + hf.getContentText().slice(0, 200);
+    }
+  }
 
   var preferred = PropertiesService.getScriptProperties().getProperty(&#x27;GEMINI_MODEL&#x27;);
   var models = preferred ? [preferred].concat(GEMINI_MODELS) : GEMINI_MODELS;
@@ -185,20 +288,24 @@ function askGemini_(q, chunks) {
         method: &#x27;post&#x27;,
         contentType: &#x27;application/json&#x27;,
         muteHttpExceptions: true,
+        headers: { &#x27;x-goog-api-key&#x27;: key },
         payload: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { temperature: 0.3, maxOutputTokens: 1200 }
         })
       }
     );
-    if (res.getResponseCode() !== 200) continue;   // model retired or unavailable: try the next
+    if (res.getResponseCode() !== 200) {           // model retired or unavailable: try the next
+      lastErr = models[i] + &#x27; HTTP &#x27; + res.getResponseCode() + &#x27; &#x27; + res.getContentText().slice(0, 160);
+      continue;
+    }
     var data = JSON.parse(res.getContentText());
     var parts = (data.candidates &amp;&amp; data.candidates[0] &amp;&amp; data.candidates[0].content &amp;&amp;
                  data.candidates[0].content.parts) || [];
     var text = parts.map(function (p) { return p.text || &#x27;&#x27;; }).join(&#x27;&#x27;).trim();
-    if (text) return text;
+    if (text) return { text: text, error: &#x27;&#x27; };
   }
-  return null;
+  return { text: null, error: [hfErr, lastErr].filter(function (x) { return !!x; }).join(&#x27; | &#x27;) || &#x27;no_candidates&#x27; };
 }
 
 /**
@@ -210,30 +317,60 @@ function askGemini_(q, chunks) {
 function buildIndex_() {
   var props = PropertiesService.getScriptProperties();
   var cancelled = JSON.parse(props.getProperty(&#x27;CANCELLED_RANGES&#x27;) || &#x27;[]&#x27;); // [{subject,from,to}]
-  var books = [];
-  var limit = Number(props.getProperty(&#x27;INDEX_MAX_BOOKS&#x27;) || 0);   // 0 = كل الكتب
-  // Folder by id when BOOKS_FOLDER_ID is set, else by name — the id never depends on a name.
+  var perRun = Number(props.getProperty(&#x27;INDEX_MAX_BOOKS&#x27;) || 0);   // كتب في التشغيل الواحد، 0 = لحد ما الوقت يخلص
+  var books = listBooks_(props);
+  var start = Number(props.getProperty(&#x27;INDEX_START&#x27;) || 0);
+  if (start &gt;= books.length) {
+    console.log(&#x27;خلصنا كل الكتب (&#x27; + books.length + &#x27;). صفّر INDEX_START عشان تعيد البناء من الأول.&#x27;);
+    return;
+  }
+  var index = { books: [] };
+  var id = props.getProperty(&#x27;INDEX_FILE_ID&#x27;);
+  if (id &amp;&amp; start &gt; 0) index = JSON.parse(DriveApp.getFileById(id).getBlob().getDataAsString());
+
+  // Apps Script kills a run at 6 دقايق، فبنقف قبل كده ونكمّل من INDEX_START في التشغيل اللي بعده.
+  var deadline = Date.now() + 4.5 * 60 * 1000;
+  var i = start, done = 0;
+  while (i &lt; books.length &amp;&amp; Date.now() &lt; deadline &amp;&amp; (!perRun || done &lt; perRun)) {
+    var f = books[i];
+    try {
+      var pages = pdfPages_(f.file);
+      var sections = pages.length ? sectionise_(pages, f.folder, cancelled) : [];
+      index.books.push({ subject: f.folder, book: f.name, sections: sections });
+      console.log(&#x27;BOOK &#x27; + f.folder + &#x27; / &#x27; + f.name + &#x27; | pages=&#x27; + pages.length + &#x27; | sections=&#x27; + sections.length);
+    } catch (err) {
+      // كتاب واحد بيفشل ميقفش البناء كله
+      index.books.push({ subject: f.folder, book: f.name, sections: [], error: String(err).slice(0, 120) });
+      console.log(&#x27;FAILED &#x27; + f.name + &#x27;: &#x27; + String(err).slice(0, 160));
+    }
+    i++; done++;
+    writeIndex_(props, index);
+  }
+  props.setProperty(&#x27;INDEX_START&#x27;, String(i));
+  console.log(&#x27;التشغيل ده خلّص &#x27; + done + &#x27; كتاب. المؤشر &#x27; + i + &#x27; من &#x27; + books.length + &#x27;.&#x27;);
+}
+
+/** كل PDFs في فولدر الكتب: بالمُعرّف لو BOOKS_FOLDER_ID متسجّل، وإلا بالاسم. */
+function listBooks_(props) {
+  var folders = [];
   var fid = props.getProperty(&#x27;BOOKS_FOLDER_ID&#x27;);
-  var list = [];
-  if (fid) { try { list.push(DriveApp.getFolderById(fid)); } catch (err) {} }
-  if (!list.length) { var it = DriveApp.getFoldersByName(&#x27;كتب&#x27;); while (it.hasNext()) list.push(it.next()); }
-  for (var fi = 0; fi &lt; list.length; fi++) {
-    var folder = list[fi];
+  if (fid) { try { folders.push(DriveApp.getFolderById(fid)); } catch (err) {} }
+  if (!folders.length) { var it = DriveApp.getFoldersByName(&#x27;كتب&#x27;); while (it.hasNext()) folders.push(it.next()); }
+  var books = [];
+  folders.forEach(function (folder) {
     var files = folder.getFilesByType(MimeType.PDF);
     while (files.hasNext()) {
-      if (limit &amp;&amp; books.length &gt;= limit) break;
       var f = files.next();
-      var pages = pdfPages_(f);                 // [{n:1, text:&#x27;...&#x27;}, ...]
-      books.push({
-        subject: folder.getName(),
-        book: f.getName().replace(/\.pdf$/i, &#x27;&#x27;),
-        sections: sectionise_(pages, folder.getName(), cancelled)
-      });
+      books.push({ folder: folder.getName(), name: f.getName().replace(/\.pdf$/i, &#x27;&#x27;), file: f });
     }
-  }
-  var blob = Utilities.newBlob(JSON.stringify({ books: books }), &#x27;application/json&#x27;, &#x27;index.json&#x27;);
-  var existing = props.getProperty(&#x27;INDEX_FILE_ID&#x27;);
-  if (existing) DriveApp.getFileById(existing).setContent(blob.getDataAsString());
+  });
+  return books;
+}
+
+function writeIndex_(props, index) {
+  var blob = Utilities.newBlob(JSON.stringify(index), &#x27;application/json&#x27;, &#x27;index.json&#x27;);
+  var id = props.getProperty(&#x27;INDEX_FILE_ID&#x27;);
+  if (id) DriveApp.getFileById(id).setContent(blob.getDataAsString());
   else props.setProperty(&#x27;INDEX_FILE_ID&#x27;, DriveApp.createFile(blob).getId());
 }
 
@@ -275,25 +412,45 @@ function pdfPages_(file) {
     { headers: { Authorization: &#x27;Bearer &#x27; + token }, muteHttpExceptions: true }
   );
   DriveApp.getFileById(docId).setTrashed(true);
-  if (res.getResponseCode() !== 200) return [];
-  var text = res.getContentText();
-  return text.split(&#x27;\f&#x27;).map(function (t, i) { return { n: i + 1, text: t }; });
+  if (res.getResponseCode() !== 200) {
+    console.log(&#x27;export failed for &#x27; + file.getName() + &#x27;: &#x27; + res.getResponseCode() + &#x27; &#x27; + res.getContentText().slice(0, 160));
+    return [];
+  }
+  // تحويل درايف بيعمل OCR كويس لكن بيرمي حدود الصفحات (لا form feeds ولا page breaks)،
+  // فبنقسّم النص نوافذ ~1800 حرف عند نهاية جملة، وبنرقّمها بالترتيب.
+  var text = res.getContentText().replace(/\r/g, &#x27;&#x27;);
+  var out = [], i = 0, n = 1;
+  while (i &lt; text.length) {
+    var end = Math.min(text.length, i + 1800);
+    if (end &lt; text.length) {
+      var a = text.lastIndexOf(&#x27;.&#x27;, end), b = text.lastIndexOf(&#x27;؟&#x27;, end), c = text.lastIndexOf(&#x27;!&#x27;, end);
+      var cut = Math.max(a, b, c);
+      if (cut &gt; i + 600) end = cut + 1;
+    }
+    out.push({ n: n, text: text.slice(i, end) });
+    i = end; n++;
+  }
+  return out;
 }
 
 function convertToDoc_(file, token) {
+  // multipart upload: الميتاداتا بتقول إن الهدف Google Doc، فدرايف بيحوّل الـ PDF ويطلّع طبقة النص.
+  var meta = { name: file.getName() + &#x27;.txt&#x27;, mimeType: &#x27;application/vnd.google-apps.document&#x27; };
   var res = UrlFetchApp.fetch(
-    &#x27;https://www.googleapis.com/upload/drive/v3/files?uploadType=media&amp;mimeType=&#x27; +
-      encodeURIComponent(&#x27;application/vnd.google-apps.document&#x27;) +
-      &#x27;&amp;fields=id&amp;name=&#x27; + encodeURIComponent(file.getName() + &#x27;.txt&#x27;),
+    &#x27;https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&amp;fields=id&#x27;,
     {
       method: &#x27;post&#x27;,
-      contentType: &#x27;application/pdf&#x27;,
-      payload: file.getBlob().getBytes(),
       headers: { Authorization: &#x27;Bearer &#x27; + token },
+      payload: {
+        metadata: Utilities.newBlob(JSON.stringify(meta), &#x27;application/json&#x27;),
+        media: Utilities.newBlob(file.getBlob().getBytes(), &#x27;application/pdf&#x27;, file.getName())
+      },
       muteHttpExceptions: true
     }
   );
-  if (res.getResponseCode() !== 200) throw new Error(&#x27;convert failed: &#x27; + res.getContentText().slice(0, 200));
+  if (res.getResponseCode() !== 200) {
+    throw new Error(&#x27;convert failed: &#x27; + res.getResponseCode() + &#x27; &#x27; + res.getContentText().slice(0, 200));
+  }
   return JSON.parse(res.getContentText()).id;
 }
 
