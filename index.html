@@ -265,7 +265,7 @@
     <div class="quota" id="quota">فاضل لك ٢ النهاردة</div>
   </div>
   <div class="demoflag">نسخة تجريبية — الردود الجاهزة شغالة، وموديل حقيقي يتوصل من ⚙</div>
-  <div class="qnote" id="qnote">الحصة بتتوسّع لما الاستخدام قليل وبتضيق وقت الزحمة — الملخصات الجاهزة والبحث مش بيتحسبوا عليك.</div>
+  <div class="qnote" id="qnote">تقديرك النهاردة بيتحسب من بركة المنصة المشتركة: بيتوسّع لما الاستخدام قليل وبيضيق وقت الزحمة — والملخصات الجاهزة والبحث مش بيتحسبوا عليك.</div>
 
   <div class="thread" id="thread"></div>
 
@@ -344,13 +344,15 @@
   var quotaEl = document.getElementById('quota');
   // حصة ديناميكية: بركة مشتركة للمنصة كلها، نصيب الطالب بيتوسّع لما الاستهلاك قليل وبيضيق وقت الزحمة
   var POOL = 600;          // طلبات المنصة في اليوم على الحد المجاني
+  var RESERVE = 40;        // احتياطي طوارئ ما يتلمسش غير في آخر اليوم
   var platformUsed = 180;  // استهلاك المنصة النهاردة (في النسخة الحقيقية بيجي من السيرفر)
-  var activeStudents = 34; // طلاب فتحوا النهاردة
+  var aiUsers = 18;        // طلاب استخدموا المساعد فعلًا النهاردة (مش كل اللي فتحوا)
   var mine = 0;
   var quotaOut = false;
   function allowance(){
-    var per = Math.floor((POOL - platformUsed) / Math.max(activeStudents, 1));
-    return Math.max(1, Math.min(8, per));
+    var free = POOL - RESERVE - platformUsed;
+    if(free <= 0) return 0;
+    return Math.max(0, Math.min(8, Math.floor(free / Math.max(aiUsers, 1))));
   }
 
   document.getElementById('fab').onclick = function(){
@@ -368,7 +370,7 @@
     var a = allowance();
     var left = Math.max(0, a - mine);
     if(quotaOut || left === 0){ quotaEl.textContent = 'حصة النهاردة خلصت'; quotaEl.style.opacity = '.8'; return; }
-    quotaEl.textContent = 'فاضل لك ' + left + ' من ' + a + ' النهاردة';
+    quotaEl.textContent = 'تقديرك النهاردة: ' + left + ' سؤال';
   }
 
   function scrollDown(){ thread.scrollTop = thread.scrollHeight; }
@@ -752,4 +754,4 @@ window.AI_LIVE = (function(){
 })();
 </script>
 </body>
-</html>
+  </html>
