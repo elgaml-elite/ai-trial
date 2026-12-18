@@ -140,6 +140,8 @@
     border:0;border-radius:10px;padding:9px 12px;font-family:inherit;font-size:11.5px;font-weight:700;
     background:linear-gradient(180deg,var(--gold2),var(--gold));color:#2a1f06;cursor:pointer;
   }
+  .wname{font-size:14px;color:#dff3ee;margin-bottom:8px}
+  .wbig{font-family:'Amiri',serif;font-weight:700;font-size:23px;line-height:1.6;color:#ffeec2}
   .src{margin-top:8px;font-size:11px;color:#9df3ea;opacity:.75;border-top:1px dashed rgba(157,243,234,.25);padding-top:6px}
   .chips{display:flex;gap:7px;overflow-x:auto;padding:8px 12px;scrollbar-width:none}
   .chips::-webkit-scrollbar{display:none}
@@ -314,7 +316,6 @@
     <div class="attachmenu" id="attachmenu">
       <button data-act="photo">📷 صورة سؤال أو صفحة كتاب</button>
       <button data-act="pdf">📄 ملف PDF من عندي</button>
-      <button data-act="audio">🎙️ تسجيل محاضرة</button>
     </div>
     <div class="cwrap">
       <button class="cbtn" id="attachBtn" aria-label="إرفاق">＋</button>
@@ -361,6 +362,7 @@
   var input = document.getElementById('input');
   var quotaEl = document.getElementById('quota');
   // حصة ديناميكية: بركة مشتركة للمنصة كلها، نصيب الطالب بيتوسّع لما الاستهلاك قليل وبيضيق وقت الزحمة
+  var STUDENT_NAME = 'إسماعيل'; // في المنصة الحقيقية: اسم الحساب
   var POOL = 600;          // طلبات المنصة في اليوم على الحد المجاني
   var RESERVE = 40;        // احتياطي طوارئ ما يتلمسش غير في آخر اليوم
   var platformUsed = 180;  // استهلاك المنصة النهاردة (في النسخة الحقيقية بيجي من السيرفر)
@@ -425,7 +427,7 @@
   }
 
   function boot(){
-    addAi('أهلًا يا إسماعيل 👋\nأنا الجمل. اسألني في أي مادة من كتب ومحاضرات المنصة، أو قولّي «لخص لي من صفحة كذا لكذا» وأعملك الملخص PDF على طول.\nولو حبيت تتكلم عادي، أنا موجود برضه 🙂\n\nحصة كل طالب بتتحسب من بركة المنصة كل يوم: تقديرك النهاردة ' + allowance() + ' سؤال، وبيزيد لما الاستخدام قليل وبيقل وقت الزحمة. الملخصات الجاهزة والبحث مش بيتحسبوا عليك.');
+    addAi('<div class="wname">مرحبا ' + STUDENT_NAME + '</div><div class="wbig">أنا الجمل، مساعدك الشخصي في كلية الحقوق</div>');
     setQuota();
   }
 
@@ -577,11 +579,6 @@
       am.classList.remove('open');
       if(act === 'photo') fPhoto.click();
       if(act === 'pdf') fPdf.click();
-      if(act === 'audio'){
-        addMe('تسجيل محاضرة — ٤٧ دقيقة');
-        addStatus('بياخد الترجمة التلقائية من يوتيوب…');
-        addAi('خدت المحاضرة من «المحاضرات المسجلة» على المنصة، والترجمة التلقائية من يوتيوب (مش تحويل مدفوع).\n\nالدكتور في المحاضرة اتكلم في: شروط الدعوى، الصفة والمصلحة، ودفع بعدم القبول.\n\nعايز الملخص PDF بنفس التصميم، ولا ملاحظات بس؟');
-      }
     };
   });
 
