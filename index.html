@@ -92,6 +92,8 @@
   .sheet-head .t{flex:1;min-width:0}
   .sheet-head .t b{display:block;font-size:14.5px}
   .sheet-head .t span{display:block;font-size:10.5px;opacity:.7;margin-top:2px}
+  .avatar{width:38px;height:38px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 30% 25%,#f0d590,#c99a2e 60%,#8d6a15);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 3px 8px rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.35)}
+  .avatar span{font-family:'Amiri',serif;font-weight:700;font-size:11px;color:#3a2a05}
   .quota{
     font-size:10px;padding:5px 9px;border-radius:999px;white-space:nowrap;
     background:rgba(20,224,208,.12);border:1px solid rgba(20,224,208,.35);color:#9df3ea;
@@ -102,18 +104,24 @@
   }
   .qnote{font-size:9.5px;line-height:1.6;padding:5px 12px 7px;color:#a9c9c2;background:rgba(255,255,255,.03);border-bottom:1px solid rgba(255,255,255,.07)}
   .thread{flex:1;overflow-y:auto;padding:14px 12px 8px;scroll-behavior:smooth}
-  .msg{display:flex;margin:9px 0;gap:7px;align-items:flex-end}
-  .msg .who-dot{
-    width:26px;height:26px;border-radius:9px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
-    font-size:12px;background:rgba(201,154,46,.22);border:1px solid rgba(201,154,46,.45);color:#f3d89a;
-  }
+  .msg{display:flex;flex-direction:column;margin:14px 0}
+  .msg .lbl{display:flex;align-items:center;gap:6px;font-size:10px;opacity:.65;margin-bottom:5px}
+  .msg .lbl b{font-weight:700;opacity:.95}
+  .msg.me{align-items:flex-start}
+  .msg.ai{align-items:flex-end}
   .bubble{
-    max-width:86%;padding:10px 13px;border-radius:16px;font-size:13.5px;line-height:1.85;
+    max-width:82%;padding:10px 13px;border-radius:18px;font-size:13.5px;line-height:1.85;
     white-space:pre-wrap;word-break:break-word;
   }
-  .ai .bubble{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.13);border-bottom-right-radius:5px}
-  .me{justify-content:flex-start;flex-direction:row-reverse}
-  .me .bubble{background:linear-gradient(180deg,var(--grn),var(--grn2));color:#04231a;border-bottom-left-radius:5px;font-weight:600}
+  .ai .bubble{background:#f4f4f6;color:#15181a;border:1px solid rgba(0,0,0,.06);border-bottom-left-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+  .me .bubble{background:linear-gradient(180deg,#2b8fff,#0b6fe0);color:#fff;border-bottom-right-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.22)}
+  .ai .block{border-color:rgba(0,0,0,.09)}
+  .ai .block .hd{background:rgba(29,61,58,.10);color:#1d3d3a}
+  .ai .block.gold .hd{background:rgba(201,154,46,.22);color:#6b4f0d}
+  .ai .block .bd{background:rgba(0,0,0,.035);color:#22282a}
+  .ai .src{color:#6b5a2f;border-top-color:rgba(0,0,0,.14)}
+  .ai .pdfcard{background:linear-gradient(180deg,rgba(201,154,46,.16),rgba(201,154,46,.06));border-color:rgba(201,154,46,.45)}
+  .ai .pdfcard .meta b{color:#5a4409}
   .typing{display:flex;gap:5px;padding:4px 2px}
   .typing i{width:6px;height:6px;border-radius:50%;background:#9df3ea;opacity:.5;animation:bl 1s infinite}
   .typing i:nth-child(2){animation-delay:.15s}
@@ -140,8 +148,8 @@
     border:0;border-radius:10px;padding:9px 12px;font-family:inherit;font-size:11.5px;font-weight:700;
     background:linear-gradient(180deg,var(--gold2),var(--gold));color:#2a1f06;cursor:pointer;
   }
-  .wname{font-size:14px;color:#dff3ee;margin-bottom:8px}
-  .wbig{font-family:'Amiri',serif;font-weight:700;font-size:23px;line-height:1.6;color:#ffeec2}
+  .wname{font-size:14px;color:#4a5a58;margin-bottom:8px}
+  .wbig{font-family:'Amiri',serif;font-weight:700;font-size:23px;line-height:1.6;color:#12332f}
   .src{margin-top:8px;font-size:11px;color:#9df3ea;opacity:.75;border-top:1px dashed rgba(157,243,234,.25);padding-top:6px}
   .chips{display:flex;gap:7px;overflow-x:auto;padding:8px 12px;scrollbar-width:none}
   .chips::-webkit-scrollbar{display:none}
@@ -262,6 +270,7 @@
 <div class="sheet" id="sheet" aria-hidden="true">
   <div class="sheet-head">
     <button class="glassbtn" id="closeSheet" aria-label="قفل">✕</button>
+    <div class="avatar" id="aiAvatar"><span>الجمل</span></div>
     <div class="t">
       <b>الجمل</b>
       <span>بيجاوب من كتب ومحاضرات المنصة بس</span>
@@ -395,10 +404,14 @@
 
   function scrollDown(){ thread.scrollTop = thread.scrollHeight; }
 
+  function nowStr(){
+    try { return new Date().toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit'}); } catch(e){ return ''; }
+  }
+
   function addMe(text, imgUrl){
     var d = document.createElement('div');
     d.className = 'msg me';
-    d.innerHTML = '<div class="bubble"></div>';
+    d.innerHTML = '<div class="lbl"><b>' + STUDENT_NAME + '</b><span>' + nowStr() + '</span></div><div class="bubble"></div>';
     var b = d.querySelector('.bubble');
     b.textContent = text;
     if(imgUrl){ var im = document.createElement('img'); im.src = imgUrl; im.className='thumbup'; b.appendChild(im); }
@@ -408,7 +421,7 @@
   function aiBubble(){
     var d = document.createElement('div');
     d.className = 'msg ai';
-    d.innerHTML = '<div class="who-dot">ج</div><div class="bubble"></div>';
+    d.innerHTML = '<div class="lbl"><b>الجمل</b><span>' + nowStr() + '</span></div><div class="bubble"></div>';
     thread.appendChild(d); scrollDown();
     return d.querySelector('.bubble');
   }
