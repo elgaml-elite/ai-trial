@@ -89,13 +89,13 @@
     border-bottom:1px solid rgba(255,255,255,.10);
     background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,0));
   }
-  .sheet-head .t{flex:1;min-width:0}
+  .sheet-head .t{flex:1;min-width:70px}
   .sheet-head .t b{display:block;font-size:14.5px}
-  .sheet-head .t span{display:block;font-size:10.5px;opacity:.7;margin-top:2px}
+  .sheet-head .t span{display:block;font-size:10px;opacity:.7;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .avatar{width:38px;height:38px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 30% 25%,#f0d590,#c99a2e 60%,#8d6a15);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 3px 8px rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.35)}
   .avatar span{font-family:'Amiri',serif;font-weight:700;font-size:11px;color:#3a2a05}
   .quota{
-    font-size:10px;padding:5px 9px;border-radius:999px;white-space:nowrap;
+    font-size:9.5px;padding:5px 8px;border-radius:999px;white-space:nowrap;
     background:rgba(20,224,208,.12);border:1px solid rgba(20,224,208,.35);color:#9df3ea;
   }
   .demoflag{
@@ -269,14 +269,14 @@
 
 <div class="sheet" id="sheet" aria-hidden="true">
   <div class="sheet-head">
-    <button class="glassbtn" id="closeSheet" aria-label="قفل">✕</button>
     <div class="avatar" id="aiAvatar"><span>الجمل</span></div>
     <div class="t">
       <b>الجمل</b>
-      <span>بيجاوب من كتب ومحاضرات المنصة بس</span>
+      <span>كتب ومحاضرات المنصة بس</span>
     </div>
-    <button class="glassbtn" id="gear" aria-label="إعدادات" style="width:34px;height:34px;font-size:14px">⚙</button>
-    <div class="quota" id="quota">فاضل لك ٢ النهاردة</div>
+    <div class="quota" id="quota">تقديرك النهاردة: ٨ سؤال</div>
+    <button class="glassbtn" id="gear" aria-label="إعدادات" style="width:32px;height:32px;font-size:13px">⚙</button>
+    <button class="glassbtn" id="closeSheet" aria-label="قفل" style="width:32px;height:32px;font-size:14px">✕</button>
   </div>
   <div class="demoflag">نسخة تجريبية — الردود الجاهزة شغالة، وموديل حقيقي يتوصل من ⚙</div>
   <div class="qnote" id="qnote">تقديرك النهاردة بيتحسب من بركة المنصة المشتركة: بيتوسّع لما الاستخدام قليل وبيضيق وقت الزحمة — والملخصات الجاهزة والبحث مش بيتحسبوا عليك.</div>
@@ -411,7 +411,7 @@
   function addMe(text, imgUrl){
     var d = document.createElement('div');
     d.className = 'msg me';
-    d.innerHTML = '<div class="lbl"><b>' + STUDENT_NAME + '</b><span>' + nowStr() + '</span></div><div class="bubble"></div>';
+    d.innerHTML = '<div class="lbl"><b>' + STUDENT_NAME + '</b><span dir="ltr">' + nowStr() + '</span></div><div class="bubble"></div>';
     var b = d.querySelector('.bubble');
     b.textContent = text;
     if(imgUrl){ var im = document.createElement('img'); im.src = imgUrl; im.className='thumbup'; b.appendChild(im); }
@@ -421,7 +421,7 @@
   function aiBubble(){
     var d = document.createElement('div');
     d.className = 'msg ai';
-    d.innerHTML = '<div class="lbl"><b>الجمل</b><span>' + nowStr() + '</span></div><div class="bubble"></div>';
+    d.innerHTML = '<div class="lbl"><b>الجمل</b><span dir="ltr">' + nowStr() + '</span></div><div class="bubble"></div>';
     thread.appendChild(d); scrollDown();
     return d.querySelector('.bubble');
   }
@@ -793,4 +793,4 @@ window.AI_LIVE = (function(){
 })();
 </script>
 </body>
-  </html>
+                 </html>
