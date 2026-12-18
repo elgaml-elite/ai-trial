@@ -28,10 +28,10 @@
   <a class="open" href="https://script.google.com/home/projects/13WbhUUMpbczQDBLySpExSM1EHlSa_W8jvTx0m7ohpO0Wxi4Q56Xyuawp/edit" target="_blank" rel="noopener">افتح مشروع Apps Script</a>
   <div class="hint">١) افتح المشروع ٢) حدّد كل الكود اللي جوه Code.gs وامسحه ٣) الصق ٤) احفظ (Ctrl+S) ٥) نشر ← نشر جديد ← تطبيق ويب ← تنفيذ باسمي ← أي شخص ← السماح ٦) ابعت رابط /exec</div>
   <pre id="code">/**
- * «الجمل» — AI proxy for the platform (DRAFT, not deployed)
+ * «الجمل» — AI proxy for the platform
  *
- * Purpose: the trial page (and later the platform) calls this web app; the Gemini key
- * never leaves Script Properties, so it is never in the public static site.
+ * Purpose: the chat page calls this web app; the Gemini key never leaves
+ * Script Properties, so it is never in the public static site.
  *
  * DEPLOY (needs Esmail's own «السماح» click on the OAuth consent):
  *  1. script.google.com (signed in as esmailelgaml2) → New project → paste this file.
@@ -51,7 +51,8 @@
  * Cancelled material is dropped here, at build time, so the model never sees it.
  */
 
-var GEMINI_MODEL = 'gemini-2.0-flash-lite';   // cheapest free-tier model
+// Model names are tried in order: if the first is retired or unavailable, the next runs.
+var GEMINI_MODELS = ['gemini-2.0-flash-lite', 'gemini-1.5-flash', 'gemini-flash-latest'];
 var CACHE_SECONDS = 6 * 60 * 60;
 
 function doPost(e) {
@@ -153,24 +154,31 @@ function askGemini_(q, chunks) {
     'لو الطالب طلب إجابة امتحان، رتّبها: عناصر الإجابة، وبعدين شرح كل عنصر، وبعدين تلخيص.\n\n' +
     'النص:\n' + context + '\n\nسؤال الطالب: ' + q;
 
-  var res = UrlFetchApp.fetch(
-    'https://generativelanguage.googleapis.com/v1beta/models/' + GEMINI_MODEL +
-    ':generateContent?key=' + encodeURIComponent(key),
-    {
-      method: 'post',
-      contentType: 'application/json',
-      muteHttpExceptions: true,
-      payload: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.3, maxOutputTokens: 1200 }
-      })
-    }
-  );
-  if (res.getResponseCode() !== 200) return null;
-  var data = JSON.parse(res.getContentText());
-  var parts = (data.candidates &amp;&amp; data.candidates[0] &amp;&amp; data.candidates[0].content &amp;&amp;
-               data.candidates[0].content.parts) || [];
-  return parts.map(function (p) { return p.text || ''; }).join('').trim() || null;
+  var preferred = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL');
+  var models = preferred ? [preferred].concat(GEMINI_MODELS) : GEMINI_MODELS;
+
+  for (var i = 0; i &lt; models.length; i++) {
+    var res = UrlFetchApp.fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + models[i] +
+      ':generateContent?key=' + encodeURIComponent(key),
+      {
+        method: 'post',
+        contentType: 'application/json',
+        muteHttpExceptions: true,
+        payload: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.3, maxOutputTokens: 1200 }
+        })
+      }
+    );
+    if (res.getResponseCode() !== 200) continue;   // model retired or unavailable: try the next
+    var data = JSON.parse(res.getContentText());
+    var parts = (data.candidates &amp;&amp; data.candidates[0] &amp;&amp; data.candidates[0].content &amp;&amp;
+                 data.candidates[0].content.parts) || [];
+    var text = parts.map(function (p) { return p.text || ''; }).join('').trim();
+    if (text) return text;
+  }
+  return null;
 }
 
 /**
