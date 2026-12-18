@@ -185,6 +185,9 @@
   .srow{display:flex;gap:8px;margin-top:12px}
   .srow button{flex:1;padding:9px;border-radius:9px;border:0;font-family:inherit;font-size:12px;cursor:pointer;background:linear-gradient(180deg,var(--gold2),var(--gold));color:#2a1f06;font-weight:700}
   .srow button#sClose{background:rgba(255,255,255,.1);color:#dff3ee}
+  .rlist{display:flex;flex-direction:column;gap:6px;margin:6px 0}
+  .ritem{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);font-size:11.5px}
+  .ritem button{padding:6px 12px;border-radius:8px;border:0;background:linear-gradient(180deg,var(--gold2),var(--gold));color:#2a1f06;font-family:inherit;font-weight:700;font-size:11px;cursor:pointer}
   .sstat{margin-top:10px;font-size:10.5px;opacity:.75;line-height:1.7}
   #pdfsrc{position:fixed;inset-inline-start:-9999px;top:0}
   .page{
@@ -275,9 +278,24 @@
     <button class="chip" data-q="اشرح لي نظرية البطلان">اشرح لي نظرية البطلان</button>
     <button class="chip" data-q="الملغي في الشريعة">الملغي في الشريعة</button>
     <button class="chip" data-q="اشرح لي التحكيم في القانون الدولي الخاص">سؤال مش في المنصة</button>
+    <button class="chip" id="readyChip">الملخصات الجاهزة</button>
     <button class="chip" data-q="عامل ايه">عامل ايه؟</button>
     <button class="chip" data-q="الجزئية اللي بتتكلم عن إن البيع لازم يكون برضا الطرفين">الجزئية دي اسمها إيه؟</button>
     <button class="chip" data-q="جرب: خلصت حصة اليوم">جرب: خلصت حصة اليوم</button>
+  </div>
+
+  <div class="settings" id="ready">
+    <div class="sbox">
+      <b>الملخصات الجاهزة</b>
+      <div style="font-size:10.5px;opacity:.7;margin-bottom:8px">بتتفتح على طول ومش بتتحسب من حصتك.</div>
+      <div class="rlist">
+        <div class="ritem"><span>م١٠ مدني — ص ٤٥–٦٠</span><button data-r="1">افتح</button></div>
+        <div class="ritem"><span>م٨ إثبات إجرائي — ص ٢٤٨–٢٦٤</span><button data-r="2">افتح</button></div>
+        <div class="ritem"><span>م٣ شريعة — فرق النكاح</span><button data-r="3">افتح</button></div>
+        <div class="ritem"><span>ملخص الاقتصاد كامل</span><button data-r="4">افتح</button></div>
+      </div>
+      <div class="srow"><button id="rClose">قفل</button></div>
+    </div>
   </div>
 
   <div class="settings" id="settings">
@@ -407,7 +425,7 @@
   }
 
   function boot(){
-    addAi('أهلًا يا إسماعيل 👋\nأنا الجمل. اسألني في أي مادة من كتب ومحاضرات المنصة، أو قولّي «لخص لي من صفحة كذا لكذا» وأعملك الملخص PDF على طول.\nولو حبيت تتكلم عادي، أنا موجود برضه 🙂\n\nحصة كل طالب بتتحسب من بركة المنصة كل يوم — النهاردة تقديرك ظاهر فوق، والملخصات الجاهزة والبحث مش بيتحسبوا.');
+    addAi('أهلًا يا إسماعيل 👋\nأنا الجمل. اسألني في أي مادة من كتب ومحاضرات المنصة، أو قولّي «لخص لي من صفحة كذا لكذا» وأعملك الملخص PDF على طول.\nولو حبيت تتكلم عادي، أنا موجود برضه 🙂\n\nحصة كل طالب بتتحسب من بركة المنصة كل يوم: تقديرك النهاردة ' + allowance() + ' سؤال، وبيزيد لما الاستخدام قليل وبيقل وقت الزحمة. الملخصات الجاهزة والبحث مش بيتحسبوا عليك.');
     setQuota();
   }
 
@@ -740,9 +758,20 @@ window.AI_LIVE = (function(){
     stat.textContent = (saved.url && saved.tok)
       ? 'متوصل بسيرفر — الردود بتيجي من الموديل، والملغي والمصادر من السيرفر.'
       : 'لسه مفيش سيرفر — الشات شغال بالردود الجاهزة وقاعدة المعرفة المحلية.';
+    stat.textContent += ' | الحصة: نصيبك من بركة المنصة المشتركة (حتى ٨ أسئلة)، بيزيد لما الاستخدام قليل وبيقل وقت الزحمة؛ الملخصات الجاهزة والبحث مش بيتحسبوا.';
   }
   refresh();
   gear.onclick = function(){ panel.classList.add('open'); };
+  var ready = document.getElementById('ready');
+  document.getElementById('readyChip').onclick = function(e){ e.stopPropagation(); ready.classList.add('open'); };
+  document.getElementById('rClose').onclick = function(){ ready.classList.remove('open'); };
+  ready.querySelectorAll('.ritem button').forEach(function(b){
+    b.onclick = function(){
+      ready.classList.remove('open');
+      window.UI.me('افتح لي: ' + b.parentNode.querySelector('span').textContent);
+      window.UI.ai('الملخص جاهز على المنصة — بتفتحه من قسم «الملخصات» في نفس المادة.\nالملخصات الجاهزة والبحث مش بيتحسبوا من حصتك، فتقدر تفتحهم في أي وقت حتى لو الحصة خلصت.');
+    };
+  });
   document.getElementById('sClose').onclick = function(){ panel.classList.remove('open'); };
   document.getElementById('sSave').onclick = function(){
     saved = { url: urlI.value.trim(), tok: tokI.value.trim() };
@@ -754,4 +783,4 @@ window.AI_LIVE = (function(){
 })();
 </script>
 </body>
-          </html>
+  </html>
