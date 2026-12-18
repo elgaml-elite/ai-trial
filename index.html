@@ -403,9 +403,13 @@
   }
 
   // ===== ملخص من بيانات: نفس المسار للموديل الحقيقي وللمعاينة =====
+  function rangeLabel(pg){
+    return (pg[0] === pg[1]) ? ('ص ' + pg[0]) : ('من ص ' + pg[0] + ' إلى ص ' + pg[1]);
+  }
+
   function renderSummary(bubble, data){
     var list = data.sections.map(function(sec, i){
-      return (i+1) + '. ' + sec.h + ' — من ص ' + sec.page[0] + ' إلى ص ' + sec.page[1];
+      return (i+1) + '. ' + sec.h + ' — ' + rangeLabel(sec.page);
     }).join('\n');
     var sample = data.sections[3] || data.sections[0];
     var sampleTxt = sample.points.map(function(pt, i){ return '   ' + (i+1) + '. ' + pt; }).join('\n');
@@ -440,7 +444,7 @@
         + (p === 0 ? '<h1>' + data.title + '</h1><div class="sub">' + data.subtitle + '</div>' : '')
         + slice.map(function(sec, i){
             var n = p*perPage + i + 1;
-            return '<h2>' + n + '. ' + sec.h + ' — من ص ' + sec.page[0] + ' إلى ص ' + sec.page[1] + '</h2>'
+            return '<h2>' + n + '. ' + sec.h + ' — ' + rangeLabel(sec.page) + '</h2>'
               + sec.points.map(function(pt){ return '<p>' + pt + '</p>'; }).join('')
               + (sec.note ? '<div class="note"><b>ببساطة:</b> ' + sec.note + '</div>' : '');
           }).join('')
@@ -822,4 +826,4 @@ window.AI_LIVE = (function(){
 })();
 </script>
 </body>
-                   </html>
+    </html>
