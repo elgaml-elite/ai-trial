@@ -196,6 +196,15 @@
   }
   .page .note b{color:#3f6b2a}
   .page .ft{margin-top:26px;border-top:1px solid rgba(201,154,46,.5);padding-top:8px;display:flex;justify-content:space-between;font-size:13px;color:#6b5a2f}
+
+  @media (min-width:720px){
+    .app{max-width:460px}
+    .sheet{width:460px;inset:auto;left:50%;top:0;height:100%;transform:translate(-50%,101%);
+      border-radius:24px 24px 0 0;
+      box-shadow:0 0 0 1px rgba(255,255,255,.10), 0 30px 70px rgba(0,0,0,.55);}
+    .sheet.open{transform:translate(-50%,0)}
+    .fab{bottom:26px}
+  }
 </style>
 </head>
 <body>
@@ -340,7 +349,7 @@
   function aiBubble(){
     var d = document.createElement('div');
     d.className = 'msg ai';
-    d.innerHTML = '<div class="who-dot">🐎</div><div class="bubble"></div>';
+    d.innerHTML = '<div class="who-dot">ج</div><div class="bubble"></div>';
     thread.appendChild(d); scrollDown();
     return d.querySelector('.bubble');
   }
