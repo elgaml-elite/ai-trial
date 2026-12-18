@@ -753,8 +753,8 @@ window.KB = (function(){
 /* ============ موديل حقيقي: يتوصل من ⚙ (رابط Apps Script + توكن) ============ */
 window.AI_LIVE = (function(){
   // عند النشر على المنصة: املأ القيمتين دول وبس
-  var DEFAULT_URL = '';
-  var DEFAULT_TOKEN = '';
+  var DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbyJMf6-G3JdF0zjInKTN7k_yWgV5vnXQkexWRjM7TuFBqTi0nZj2stkBn7p0ElBMsGe/exec';
+  var DEFAULT_TOKEN = 'CnpdsEmBM7TuVXf50Zs6Fjl0AKiPPPBi';
   var cfg = {};
   try { cfg = JSON.parse(localStorage.getItem('egAiCfg') || '{}'); } catch(e){ cfg = {}; }
   if(!cfg.url && DEFAULT_URL) cfg = { url: DEFAULT_URL, tok: DEFAULT_TOKEN };
@@ -830,4 +830,4 @@ window.AI_LIVE = (function(){
 })();
 </script>
 </body>
-            </html>
+</html>
