@@ -120,7 +120,9 @@
       function accept(res) {
         if (!res.ok) { finish(res); return; }
         var len = String(res.answer || '').length;
-        if (!summary && len < 200) {
+        // التحية/الكلام العادي/رسالة «مشغولة» ردود نهائية — مش محتاجة تستنى ٥ ثواني زي «مش لاقي».
+        var definitive = res.provider === 'smalltalk' || res.provider === 'busy' || res.busy || res.cached;
+        if (!summary && len < 200 && !definitive) {
           if (!shortHold) {
             shortHold = res;
             shortTimer = setTimeout(function () { if (shortHold) finish(shortHold); }, 5000);
@@ -193,6 +195,8 @@
           };
         }),
         cached: !!d.cached,
+        provider: String(d.provider || ''),
+        busy: !!d.busy,
         reason: null,
         message: ''
       };
