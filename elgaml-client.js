@@ -169,6 +169,29 @@
     return fail('server');
   }
 
+
+  /**
+   * الإفصاح للطالب: السؤال بيتبعت لمزوّدي موديل خارجيين (أكتر من واحد)، وممكن يحتفظوا بيه.
+   * اعرض النص ده ظاهر في شاشة الشات (سطر صغير تحت خانة الكتابة أو فوقها).
+   */
+  var DISCLOSURE = 'سؤالك بيتبعت لمزوّدين موديل خارجيين وممكن يحتفظوا بيه — متكتبش بيانات شخصية أو أسرار.';
+
+  /**
+   * فلتر الرفع: دلوقتي الرفع واجهة بس (مفيش إرسال للسيرفر).
+   * أي صورة/PDF بيتفلتر قبل أي إرسال، وأي حاجة فيها بيانات شخصية (أسماء، كارنيهات، وشوش) تترفض.
+   */
+  function screenUpload(file) {
+    var name = String((file && file.name) || '');
+    var type = String((file && file.type) || '');
+    return {
+      ok: false,
+      reason: 'upload_disabled',
+      message: 'الرفع مش مفعّل دلوقتي. ولما يتفعّل، أي صورة أو PDF فيه بيانات شخصية (اسم، كارنيه، وش) هيترفض.',
+      filename: name,
+      mimetype: type
+    };
+  }
+
   /** سطر المصادر جاهز للعرض تحت الإجابة (اختياري — الإجابة نفسها فيها المصدر بالفعل). */
   function formatSources(sources) {
     if (!sources || !sources.length) return '';
@@ -180,5 +203,5 @@
     return 'المصدر: ' + parts.join(' | ');
   }
 
-  global.Elgaml = { configure: configure, send: send, ready: ready, formatSources: formatSources };
+  global.Elgaml = { configure: configure, send: send, ready: ready, formatSources: formatSources, DISCLOSURE: DISCLOSURE, screenUpload: screenUpload };
 })(window);
