@@ -29,54 +29,436 @@
 
 // Model names are tried in order: if the first is retired or unavailable, the next runs.
 var GEMINI_MODELS = ['gemini-2.0-flash-lite', 'gemini-1.5-flash', 'gemini-flash-latest'];
-var CACHE_SECONDS = 6 * 60 * 60;
+var CACHE_SECONDS = 24 * 60 * 60;
+
+// ===== عدّاد يومي لكل مزوّد =====
+// بنوقف المزوّد لما يقرب من سقفه اليومي بدل ما نضيّع وقت في 429 كل طلب.
+function provDay_() { return Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyyMMdd'); }
+function provUsed_(name) {
+  return Number(PropertiesService.getScriptProperties().getProperty('PD_' + name + '_' + provDay_()) || 0);
+}
+function provBump_(name) {
+  var pr = PropertiesService.getScriptProperties();
+  var k = 'PD_' + name + '_' + provDay_();
+  pr.setProperty(k, String(Number(pr.getProperty(k) || 0) + 1));
+}
+function provCap_(name) {
+  var def = { groq: 150, openrouter: 45, freemodel: 40, github: 140, cerebras: 350 };
+  var v = PropertiesService.getScriptProperties().getProperty('CAP_' + String(name).toUpperCase());
+  return Number(v || def[name] || 0);
+}
+function provOpen_(name) { var c = provCap_(name); return c <= 0 || provUsed_(name) < c; }
+function provReport_() {
+  var out = {};
+  ['groq', 'github', 'cerebras', 'openrouter', 'freemodel'].forEach(function (n) {
+    out[n] = { used: provUsed_(n), cap: provCap_(n) };
+  });
+  return out;
+}
+// مفتاح الكاش: السؤال بعد التنضيف — «إيه هي أركان البيع؟» و«ايه هى اركان البيع» يبقوا نفس السؤال.
+function normQ_(q) { return normalise_(q).replace(/\s+/g, ' ').trim(); }
+
+
+// شخصية الجمل: نسخة مصغرة من مساعد إسماعيل — مصري، قصير، عملي، بيفتكر السياق.
+var PERSONA_ = 'إنت «الجمل»، مساعد طلبة كلية الحقوق في منصة الجمل، وشخصيتك نسخة مصغرة من مساعد إسماعيل: مصري، عملي، ودود، ردود قصيرة ومباشرة من غير حشو، بتتكلم عامية مصرية، وبتحترم الطالب وبتشجعه. ';
+function memGet_(studentId) {
+  try { return JSON.parse(CacheService.getScriptCache().get('mem:' + studentId) || '[]'); } catch (e) { return []; }
+}
+function memPut_(studentId, q, a) {
+  try {
+    var m = memGet_(studentId);
+    m.push({ q: String(q).slice(0, 200), a: String(a || '').slice(0, 300) });
+    while (m.length > 4) m.shift();
+    CacheService.getScriptCache().put('mem:' + studentId, JSON.stringify(m), 21600);
+  } catch (e) {}
+}
+function memBlock_(studentId) {
+  var m = memGet_(studentId);
+  if (!m.length) return '';
+  return '\n\nآخر حوار مع الطالب (استخدمه لو مفيد، ومتكررش نفس الكلام):\n' +
+    m.map(function (x) { return 'الطالب: ' + x.q + '\nالجمل: ' + x.a; }).join('\n---\n') + '\n';
+}
+
+// تصنيف السؤال قبل أي بحث: تحية / عن المنصة / دراسة. عشان «مرحبا» ما تطلعش «مش لاقي».
+function classifyQ_(q) {
+  var t = normalise_(q);
+  if (!t) return 'empty';
+  var study = /(اشرح|وضح|عرف|عرّف|اذكر|عدد|قارن|علل|ما هو|ما هي|ايه هو|ايه هي|الفرق بين|شروط|اركان|أركان|احكام|أحكام|مواد|ماده|مادة|نظريه|نظرية|تعريف|اسباب|أسباب)/.test(t);
+  var words = t.split(/\s+/).filter(function (x) { return x; });
+  // سؤال تعريف مصطلح: أهم من أي قاعدة تانية (وإلا «بلا» في «الإثراء بلا سبب» تتحسب كلام عادي).
+  if (/(يعني ايه|ايه معني|معني كلمه|معنى كلمه|عرف مصطلح|تعريف|المقصود ب|ايه المقصود|يعني ايش)/.test(t)) return 'define';
+  if (!study && /(ازيك|ازيكم|اخبارك|عامل ايه|عامله ايه|عامل ايه|اخبار الدنيا|اخبارك ايه)/.test(t)) return 'howru';
+  if (!study && /(شكرا|متشكر|تسلم|تسلمي|جزاك الله|ربنا يكرمك)/.test(t)) return 'thanks';
+  if (!study && /^(باي|سلام|تصبح علي خير|تصبح على خير|اشوفك بعدين|مش فاضي دلوقتي)/.test(t)) return 'bye';
+  if (!study && words.length <= 6 && /^(مرحبا|مرحبتين|اهلا|اهلين|هاي|هلا|السلام عليكم|سلام|صباح الخير|مساء الخير|تمام|ماشي|اوك|طيب|good morning|hello|hi|thanks)/.test(t)) return 'greet';
+  if (words.length <= 8 && /^(مش فاهم|مش فاهمه|مش فاهمه خالص|مش واضح|وضح|وضحلي|وضح لي|اشرحهالي|اشرحهالى|اشرحها لي|اشرحها لى|ممكن توضح|ممكن توضحلي|مش فاهم حاجه|مش فاهم حاجه خالص|مش فاهم حضرتك|لا مش فاهم|مش مستوعب)/.test(t)) return 'again';
+  if (!study && /(مين انت|انت مين|اسمك ايه|بتعمل ايه|انت بتحل ايه|عرفت نفسك)/.test(t)) return 'who';
+  if (!study && /(رايك|بتفكر ايه|بتحب|مزاجك|نسولف|اتكلم معايا|كلامك|انت شاطر|برافو|حلو|جميل|مش فاهمك|ايه ده|ليه كده|معلش|مفيش مشكله|خلاص|لا شكرا|ايوة)/.test(t)) return 'chat';
+  if (!study && /(ازاي اذاكر|ازاى اذاكر|فين الملخصات|فين المحاضرات|ازاي استخدم|ازاى استخدم|المنصه|الموقع ده|ابدأ منين|ابدا منين)/.test(t)) return 'platform';
+  if (!MATERIAL_.test(t)) return 'general';   // بره مواد الكلية: رد عادي زي أي شات بوت
+  return 'study';
+}
+
+function busyMsg_() {
+  return 'المنصة مشغولة شوية دلوقتي — استنى ثانية وجرّب تاني، وأنا معاك.';
+}
+
+// أي كلمة من دول = سؤال عن مادة/كلية. غيابها معناه سؤال عام.
+var MATERIAL_ = /(قانون|قانوني|مدني|جنائي|جنح|جناي|عقوبات|عقوبه|عقوبة|جريمه|جريمة|عقد|عقود|التزام|محكمه|محكمة|قضاء|قاضي|دعوي|دعوى|اثبات|إثبات|مرافعات|تجاري|دستور|اداري|إداري|شريعه|شريعة|فقه|ميراث|وصيه|وصية|وقف|نقود|بنوك|اقتصاد|علاقات|سياسه|سياسة|اركان|أركان|شروط صحة|بطلان|فسخ|تعويض|مسؤوليه|مسؤولية|ملكيه|ملكية|حيازه|حيازة|رهن|كفاله|كفالة|وكاله|وكالة|نكاح|طلاق|نفقه|نفقة|حضانه|حضانة|حدود|قصاص|ديه|دية|محاضره|محاضرة|ملخص|ملخصات|امتحان|ماده|مادة|مواد|كليه|كلية|فرقه|فرقة|دكتور|كتاب|صفحه|صفحة|فهرس|مرشد)/;
+
+// مواضيع متابعة جاهزة (بتتحدث من البوابات الرسمية).
+function topicAnswer_(q) {
+  var t = normalise_(q);
+  if (/عسكري|تربيه|miltraining|تجنيب/.test(t)) {
+    return 'التربية العسكرية (جامعة القاهرة) — البوابة الرسمية: https://miltraining.cu.edu.eg\n' +
+      'آخر دورة معلنة على البوابة: دورة 316 — التسجيل الإلكتروني من الأحد 13/12/2026 للخميس 17/12/2026، والدورة نفسها من 20/12/2026 لـ 31/12/2026 (14 يوم، الجمعة إجازة).\n' +
+      'اللي يسجل في الدورة يروح إدارة التربية العسكرية بالمدينة الجامعية الأحد 20/12/2026 الساعة 8 صباحًا للتدريب البدني والمحاضرات — والغياب = رسوب.\n' +
+      'المطلوب: البطاقة الشخصية، حلاقة الشعر والذقن، وحضور طابور اللياقة 7:30 صباحًا. ممنوع دفع أي مبلغ مالي تحت أي مسمى.\n' +
+      'إخلاء الطرف والتحويلات: ذكور الأحد والاثنين والثلاثاء، إناث الأربعاء والخميس.\n' +
+      'للتأكد من المواعيد الحالية: البوابة فيها «تسجيل طالب جديد» و«دخول الطلاب».';
+  }
+  if (/تكميل|كمبلي|cmpl/.test(t)) {
+    return 'الامتحان التكميلي (المجلس الأعلى للجامعات) — البوابة الرسمية: https://cmpl.scu.eg\n' +
+      'النظام مخصص للطلاب الحاصلين على شهادات ثانوية معادلة (عربية أو أجنبية) المقيدين في جامعات حكومية أو خاصة أو أهلية، وناقصهم مواد لازم يؤدوها قبل التخرج.\n' +
+      'الخطوات: 1) «تقديم طلب جديد» وتعبئة النموذج الإلكتروني. 2) «متابعة الطلب» لمشاهدة حالة الطلب وتاريخ الامتحان. 3) تحميل جدول امتحانات المواد التكميلية (PDF) من نفس الصفحة.\n' +
+      'راجع البوابة قبل التقديم للتأكد من فتح باب التقدم والمواعيد.';
+  }
+  return '';
+}
+
+// بحث ويب مجاني (Wikipedia API) — بيرجع مقاطع قصيرة مع الروابط.
+function webSearch_(q, n) {
+  var out = [];
+  try {
+    var u = 'https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=' + encodeURIComponent(q) + '&srlimit=' + (n || 3) + '&format=json&utf8=1';
+    var r = UrlFetchApp.fetch(u, { muteHttpExceptions: true, headers: { 'User-Agent': 'AlgamlBot/1.0 (student assistant)' } });
+    if (r.getResponseCode() === 200) {
+      var j = JSON.parse(r.getContentText());
+      (j.query && j.query.search || []).forEach(function (x) {
+        out.push({ title: x.title, snippet: String(x.snippet || '').replace(/<[^>]+>/g, ''), url: 'https://ar.wikipedia.org/wiki/' + encodeURIComponent(x.title) });
+      });
+    }
+  } catch (e) {}
+  return out;
+}
+
+// يستخرج المصطلح من سؤال التعريف («يعني إيه القصد الجنائي» → «القصد الجنائي»).
+function termOf_(q) {
+  var t = normalise_(q);
+  t = t.replace(/يعني ايه|يعني ايه يعني|يعني ايش|ايه معني كلمه|ايه معني|ايه معنى|معني كلمه|معنى كلمه|معني|معنى|عرف مصطلح|عرف|تعريف|ايه المقصود ب|المقصود ب|المقصود|اشرح لي|اشرح|كلمه|كلمة|مصطلح|في المنهج|في الماده|في المادة|يا جمل|من فضلك/g, ' ');
+  return t.replace(/\s+/g, ' ').trim();
+}
+
+// إجابة التعريف: اقتباس حرفي من الكتاب + مصدره، وبعده تبسيط بالعامية.
+function defineAnswer_(term, chunks, want) {
+  var ctx = chunks.map(function (c) {
+    return headerOf_(c) + '\n' + String(c.t || '').slice(0, 1100);
+  }).join('\n\n');
+  var p = PERSONA_ + (askGemini_._mem || '') + '\nالطالب عايز معنى المصطلح: «' + term + '».\n' +
+    'المطلوب بالترتيب:\n' +
+    '1) التعريف الحرفي زي ما هو مكتوب في الكتاب (اقتبس الجملة كما هي بين علامتي تنصيص). التعريف لازم يكون جملة تعريفية فعلاً (فيها «هو» أو «عبارة عن» أو «يُقصد به» أو شرح للمعنى).\n' +
+    '1ب) لو النص فيه عنوان بس من غير جملة تعريف صريحة، متصيغش العنوان كأنه تعريف — اكتب: «الكتاب عرضه تحت عنوان: …» وبعدها اشرح المفهوم من النص.\n' +
+    '2) لو فيه أكتر من تعريف للمصطلح في أكتر من كتاب أو محاضرة، اعرض كل تعريف في فقرة لوحده وجنبه مصدره.\n' +
+    '3) بعد كل تعريف سطر المصدر بالشكل: المصدر: اسم الكتاب — ص رقم الصفحة (اسم الكتاب زي ما هو بين الأقواس في العنوان، مش «الكتاب»).\n' +
+    '4) في الآخر سطرين بالعامية المصرية: «يعني ببساطة: …» + مثال واقعي قصير لو ينفع.\n' +
+    'متألفش تعريف من عندك ومتضيفش معلومات مش في النصوص. اكتب نص عادي من غير رموز ماركداون.\n\nالنصوص:\n' + ctx;
+  return callModels_(p, want, 1600);
+}
+
+function smallTalk_(kind, q) {
+  var h = Math.abs(Number(hash_(String(q || '')) || 0));
+  function pick(a) { return a[h % a.length]; }
+  if (kind === 'greet') return pick([
+    'أهلًا بيك! أنا الجمل، مساعدك في كلية الحقوق. اسألني في أي مادة أو أي موضوع في الكتب والملخصات، وهجاوبك بالمصدر ورقم الصفحة.',
+    'أهلًا وسهلًا! أنا الجمل. اكتب سؤالك في أي مادة وأنا أجبلك الإجابة من الكتب والملخصات بالصفحة.',
+    'أهلًا بيك! الجمل معاك. اسأل في أي مادة وهجيبلك الإجابة من الكتاب بالصفحة.'
+  ]);
+  if (kind === 'howru') return pick([
+    'الحمد لله تمام، شكرًا لسؤالك. إنت عامل ايه؟ لو عندك حاجة عايز تذاكرها قوللي وأنا معاك.',
+    'تمام والحمد لله، ومستعد معاك. إنت أخبارك؟ لو محتاج تفهم نقطة أو تشرح مادة، اكتبها وأنا أجبلك من الكتاب.',
+    'كله تمام. المهم إنت عامل ايه في المذاكرة؟ قوللي إحنا في أنهي مادة وأنا أبدأ معاك.'
+  ]);
+  if (kind === 'thanks') return pick([
+    'العفو، تحت أمرك في أي وقت. لو حبيت تكمل أو تسأل في حاجة تانية أنا موجود.',
+    'ولا يهمك، ده واجبي. أي حاجة تانية محتاجها قوللي.'
+  ]);
+  if (kind === 'bye') return pick([
+    'في رعاية الله، وذاكر كويس. أنا هنا وقت ما تحتاجني.',
+    'سلام، وموفق في مذاكرتك. ارجعلي في أي وقت.'
+  ]);
+  if (kind === 'who') return 'أنا الجمل، المساعد الشخصي لطلبة كلية الحقوق. بجاوب من كتبك وملخصاتك اللي على المنصة، وبقولك اسم الكتاب والصفحة اللي الإجابة منها.';
+  if (kind === 'platform') return 'تقدر تذاكر من الملخصات والمحاضرات اللي على المنصة، وتسألني في أي جزء وأنا أجبلك من الكتاب بالصفحة. ابدأ بأي مادة، ولو مش عارف تبدأ منين قوللي وأنا أرشدك.';
+  return '';
+}
 
 function doPost(e) {
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var props = PropertiesService.getScriptProperties();
 
+    // ملاحظة: Apps Script مش بيوصّل هيدر Origin لـdoPost، فمفيش فحص دومين حقيقي هنا.
+    // الحماية الفعلية: التوكن + السقوف اليومية + الحد بالدقيقة (تحت) + التوكن الموقّع لكل طالب لاحقًا.
+
+    // (٢) حد بالدقيقة: ٢٠ للمنصة و٣ لنفس الجلسة.
+    var cacheRl = CacheService.getScriptCache();
+    var platKey = 'rl:plat:' + Math.floor(Date.now() / 60000);
+    var platHits = Number(cacheRl.get(platKey) || 0);
+    if (platHits >= 40) return json_({ ok: true, answer: busyMsg_(), provider: 'busy', sources: [], busy: true });
+    cacheRl.put(platKey, String(platHits + 1), 120);
+
     // بناء الفهرس من بره: السيرفر بيستقبل الـ JSON الجاهز ويكتبه في درايف.
     if (body.action === 'putIndex' && body.token && body.token === props.getProperty('APP_TOKEN')) {
       var blob = Utilities.newBlob(String(body.json || ''), 'application/json', 'index.json');
-      var existing = props.getProperty('INDEX_FILE_ID');
+      var existing = body.fresh ? null : props.getProperty('INDEX_FILE_ID');
       var fileId;
       if (existing) { DriveApp.getFileById(existing).setContent(blob.getDataAsString()); fileId = existing; }
       else { fileId = DriveApp.createFile(blob).getId(); props.setProperty('INDEX_FILE_ID', fileId); }
       props.deleteProperty('INDEX_START');
+      props.setProperty('INDEX_VER', String(Date.now()));
       return json_({ ok: true, indexFileId: fileId, bytes: blob.getDataAsString().length });
+    }
+
+    // تشخيص البحث: بيرجّع أفضل المقاطع بالسكور من غير ما ينادي الموديل.
+    if (body.action === 'search' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var t0 = Date.now();
+      var got = (body.mode === 'sem' ? retrieveSemantic_(String(body.q || ''), Number(body.k || 6)) : null) || retrieve_(String(body.q || ''), Number(body.k || 6));
+      return json_({ ok: true, ms: Date.now() - t0, n: got.length, chunks: got.map(function (c) {
+        return { score: Math.round(c.score * 100) / 100, book: c.book, kind: c.kind, heading: c.heading, page: c.p, t: String(c.t).slice(0, 260) };
+      }) });
+    }
+
+    if (body.action === 'putVec' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var vblob = Utilities.newBlob(String(body.json || ''), 'application/json', 'vectors.json');
+      var vexist = props.getProperty('VEC_FILE_ID');
+      var vfileId;
+      if (vexist) { DriveApp.getFileById(vexist).setContent(vblob.getDataAsString()); vfileId = vexist; }
+      else { vfileId = DriveApp.createFile(vblob).getId(); props.setProperty('VEC_FILE_ID', vfileId); }
+      return json_({ ok: true, vecFileId: vfileId, bytes: vblob.getDataAsString().length });
+    }
+
+    if (body.action === 'probeEmb' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var pv2 = embed_('اختبار', props.getProperty('FREEMODEL_KEY'), String(body.model || 'text-embedding-3-small'), Number(body.dim || 512));
+      return json_({ ok: !!pv2, len: pv2 ? pv2.length : 0, model: body.model || 'text-embedding-3-small', err: props.getProperty('EMB_LAST_ERR') || '' });
+    }
+    if (body.action === 'probeChat' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var pk = props.getProperty('FREEMODEL_KEY');
+      var pm = props.getProperty('FREEMODEL_MODEL') || 'deepseek-v4.1-flash-1017';
+      var t1 = Date.now();
+      var pr = UrlFetchApp.fetch('https://freemodel.in/v1/chat/completions', { method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + pk }, muteHttpExceptions: true, payload: JSON.stringify({ model: pm, messages: [{ role: 'user', content: String(body.q || 'قول تمام') }], max_tokens: 120 }) });
+      return json_({ ok: pr.getResponseCode() === 200, code: pr.getResponseCode(), ms: Date.now() - t1, model: pm, body: pr.getContentText().slice(0, 300) });
+    }
+    if (body.action === 'provs' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      return json_({ ok: true, day: provDay_(), providers: provReport_() });
+    }
+    if (body.action === 'probeProv' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var pn = String(body.provider || 'github');
+      var t0p = Date.now();
+      var pg = callModels_(String(body.q || 'قل تمام في كلمة واحدة'), pn, 60);
+      return json_({ ok: !!pg.text, provider: pn, ms: Date.now() - t0p, text: (pg.text || '').slice(0, 200), error: pg.error || '' });
+    }
+    if (body.action === 'setProps' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var kv = body.kv || {};
+      Object.keys(kv).forEach(function (k) { props.setProperty(String(k), String(kv[k])); });
+      return json_({ ok: true, set: Object.keys(kv) });
+    }
+    if (body.action === 'buildVecStart' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'runBuildVec') ScriptApp.deleteTrigger(t); });
+      props.setProperty('BUILDVEC_STATUS', 'scheduled');
+      ScriptApp.newTrigger('runBuildVec').timeBased().after(3000).create();
+      return json_({ ok: true, scheduled: true });
+    }
+    if (body.action === 'buildVecStatus' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      return json_({ ok: true, status: props.getProperty('BUILDVEC_STATUS') || 'none', vecFileId: props.getProperty('VEC_FILE_ID') || '' });
+    }
+
+    if (body.action === 'probeWeb' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var qq = String(body.q || 'التربية العسكرية');
+      var res = {};
+      function tryFetch(name, url, opt) {
+        var t0 = Date.now();
+        try {
+          var r = UrlFetchApp.fetch(url, opt || { muteHttpExceptions: true });
+          var txt = r.getContentText() || '';
+          res[name] = { code: r.getResponseCode(), ms: Date.now() - t0, len: txt.length, head: txt.slice(0, 160).replace(/\s+/g, ' ') };
+        } catch (e) { res[name] = { err: String(e).slice(0, 120), ms: Date.now() - t0 }; }
+      }
+      tryFetch('wikipedia_ar', 'https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=' + encodeURIComponent(qq) + '&srlimit=3&format=json&utf8=1', { muteHttpExceptions: true, headers: { 'User-Agent': 'AlgamlBot/1.0' } });
+      tryFetch('wikipedia_en', 'https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=' + encodeURIComponent(qq) + '&srlimit=3&format=json&utf8=1', { muteHttpExceptions: true, headers: { 'User-Agent': 'AlgamlBot/1.0' } });
+      tryFetch('ddg_lite', 'https://lite.duckduckgo.com/lite/?q=' + encodeURIComponent(qq), { muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' } });
+      tryFetch('ddg_html', 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(qq), { muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36' } });
+      tryFetch('ddg_api', 'https://api.duckduckgo.com/?q=' + encodeURIComponent(qq) + '&format=json&no_html=1');
+      return json_({ ok: true, q: qq, res: res, wikiResults: webSearch_(qq, 3) });
+    }
+    if (body.action === 'debugQ' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var idq = props.getProperty('INDEX_FILE_ID');
+      var fq = DriveApp.getFileById(idq);
+      var kq = props.getProperty('INDEX_VER') || String(fq.getLastUpdated().getTime());
+      if (IDX_.k !== kq) { IDX_.d = JSON.parse(fq.getBlob().getDataAsString()); IDX_.k = kq; }
+      var ix = IDX_.d;
+      var tq = queryTerms_(String(body.q || ''));
+      var bq = queryBigrams_(String(body.q || ''));
+      return json_({ ok: true, terms: tq, bigrams: bq, n: (ix.flat || []).length,
+        termPosts: tq.map(function (t) { return [t, (ix.post[t] || []).length, ix.idf[t] || 0]; }),
+        bigPosts: bq.map(function (t) { return [t, (ix.post[t] || []).length, ix.idf[t] || 0]; }),
+        rtop: retrieve_(String(body.q || ''), 3).map(function (c) { return [c.book, c.p, Math.round(c.score * 100) / 100]; }),
+        flat1102: ((ix.flat || [])[1102] || {}).t ? String(ix.flat[1102].t).slice(0, 60) : 'none' });
     }
 
     var studentId = platformStudent_(body, props);
     if (!studentId) return json_({ ok: false, error: 'bad_token' });
     var q = String(body.q || '').trim();
     if (!q) return json_({ ok: false, error: 'empty_question' });
+    // مواضيع متابعة جاهزة (التربية العسكرية / التكميلي): أولوية قبل أي تصنيف أو حصة
+    var tAns = topicAnswer_(q);
+    if (tAns) return json_({ ok: true, answer: tAns, provider: 'topic', sources: [] });
+    // provider: '' = auto (freemodel+groq بالتوازي) | 'groq' | 'freemodel' — بيستخدمه العميل في سباق الـ10 ثواني.
+    var want = String(body.provider || '').toLowerCase();
+    if (want !== 'groq' && want !== 'freemodel' && want !== 'openrouter') want = '';
+
+    var sidKey = 'rl:sid:' + studentId + ':' + Math.floor(Date.now() / 60000);
+    if (!body.fb) {
+      var sidHits = Number(cacheRl.get(sidKey) || 0);
+      if (sidHits >= 15) return json_({ ok: true, answer: busyMsg_(), provider: 'busy', sources: [], busy: true });
+      cacheRl.put(sidKey, String(sidHits + 1), 120);
+    }
+
+    // 0) تحية أو كلام عادي أو سؤال عن المنصة: رد قصير من غير بحث ومن غير حصة
+    var kind = classifyQ_(q);
+    if (kind === 'greet' || kind === 'howru' || kind === 'thanks' || kind === 'bye' || kind === 'who' || kind === 'platform') {
+      return json_({ ok: true, answer: smallTalk_(kind, q), provider: 'smalltalk', sources: [] });
+    }
+    if (kind === 'chat') {
+      var chatPrompt = 'إنت «الجمل»، مساعد طلبة كلية الحقوق. الطالب كتبلك رسالة عادية مش سؤال دراسي. ' +
+        'رد عليه طبيعي جدًا وبالعامية المصرية، ودود وقصير (سطر أو اتنين)، ومتقولش «مش لاقي» ولا تتكلم عن كتب. ' +
+        'ولو حسيت إنه بيحاول يسأل سؤال دراسي بس مش واضح، اسأله يوضّح.\n\nرسالة الطالب: ' + q;
+      var chatGen = callModels_(chatPrompt, want, 400);
+      return json_({ ok: true, answer: (chatGen.text || 'تحت أمرك، قوللي تحب نتكلم في إيه؟'), provider: chatGen.provider || '', sources: [] });
+    }
+
+    var cache = CacheService.getScriptCache();
+
+    // 0b) «مش فاهم» / «وضّح»: نفس السؤال اللي قبله بشرح أبسط — من غير ما نسأله قصده إيه.
+    if (kind === 'again') {
+      var lastq = cache.get('lastq:' + studentId) || '';
+      if (lastq) {
+        var rch = retrieveSemantic_(lastq, 6) || retrieve_(lastq, 6);
+        if (rch.length) {
+          var agen = askGemini_(lastq, expandChunks_(rch, 8), want, null, true);
+          if (agen.text) {
+            cache.put('lastq:' + studentId, lastq, 1800);
+            memPut_(studentId, lastq, agen.text);
+            return json_({ ok: true, answer: agen.text, provider: agen.provider || '', sources: sourcesOf_(rch) });
+          }
+        }
+      }
+      var agen2 = callModels_('إنت «الجمل»، مساعد طلبة كلية الحقوق. الطالب بيقول إنه مش فاهم. ' +
+        'لو فيه سؤال قبله في المحادثة، أعد شرحه أبسط: عامية مصرية، جمل قصيرة، خطوات مرقّمة، ومثال من الحياة. ' +
+        'ولو مفيش، قولله بلطف: «قوللي إنت عايز تفهم أنهي جزء وأنا أشرحهولك خطوة خطوة». ومتقولش «مش لاقي».\n\nرسالة الطالب: ' + q, want, 700);
+      return json_({ ok: true, answer: (agen2.text || 'قوللي إنت عايز تفهم أنهي جزء وأنا أشرحهولك خطوة خطوة.'), provider: agen2.provider || '', sources: [] });
+    }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var cache = CacheService.getScriptCache();
-    var ck = 'a:' + hash_(q.toLowerCase());
+    var ck = 'v17:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) return json_({ ok: true, answer: hit, cached: true });
 
     // 2) quota, atomically: two caps, per student and platform-wide
-    var quota = reserveQuota_(studentId);
+    // طلب fb (بديل السباق) بياخد حصة الطلب الأصلي اللي اتحجزت خلاص، مش حصة جديدة.
+    var inqKey = 'inq:' + studentId + ':' + hash_(q.toLowerCase());
+    var quota = (body.fb && cache.get(inqKey)) ? { allowed: true } : reserveQuota_(studentId);
     if (!quota.allowed) {
-      return json_({ ok: false, error: 'quota', fallback: 'search_and_ready_summaries' });
+      return json_({ ok: true, answer: busyMsg_(), provider: 'busy', sources: [], busy: true });
+    }
+    cache.put(inqKey, '1', 180);
+
+    // 2b2) سؤال تعريف مصطلح: التعريف من الكتاب حرفيًا + تبسيط
+    askGemini_._mem = memBlock_(studentId);
+    if (kind === 'define') {
+      var term = termOf_(q) || q;
+      var dch = retrieveSemantic_(term, 6) || retrieve_(term, 10);
+      if (dch && dch.length) dch = proximityBoost_(dch, term);
+      if (!dch || !dch.length) {
+        var np = 'إنت «الجمل». الطالب بيسأل عن معنى مصطلح مش موجود في كتب ومحاضرات المنصة: «' + term + '». ' +
+          'قول بصراحة في أول سطر إن المصطلح ده مش موجود في كتب المنصة، وبعدها اشرحه من معرفتك العامة في سطرين بالعامية المصرية + مثال قصير. ' +
+          'متقولش إن الشرح ده من الكتاب.\n\nالمصطلح: ' + term;
+        var ng = callModels_(np, want, 700);
+        return json_({ ok: true, answer: (ng.text || 'المصطلح ده مش موجود في كتب المنصة، ومش متأكد من معناه دلوقتي.'), provider: ng.provider || '', grounded: false, sources: [] });
+      }
+      var dg = defineAnswer_(term, expandChunks_(dch.slice(0, 4), 8), want);
+      return json_({ ok: true, answer: (dg.text || 'مش لاقي تعريف واضح للمصطلح ده في النصوص المتاحة.'), provider: dg.provider || '', sources: sourcesOf_(dch) });
+    }
+
+    // 2c) سؤال عام بره مواد الكلية: رد زي أي شات بوت + بحث ويب لو متاح
+    if (kind === 'general') {
+      var web = webSearch_(q, 3);
+      var webTxt = web.length ? ('\n\nمعلومات من الويب (اذكرها لو مفيدة واذكر المصدر بالرابط):\n' + web.map(function (w) { return '- ' + w.title + ': ' + w.snippet + ' (' + w.url + ')'; }).join('\n')) : '';
+      var gp = PERSONA_ + memBlock_(studentId) + 'بترد على أي سؤال عام (ديني، رياضي، ثقافي، تقني، أي حاجة) زي أي مساعد محترم. ' +
+        'رد بالعامية المصرية، واضح ومباشر، ومتقولش أبدًا «مش لاقي في كتب المنصة» — دي للأسئلة الدراسية بس. ' +
+        'لو مش متأكد من معلومة حديثة قول إنك مش متأكد واقترح يتأكد من مصدر رسمي.' + webTxt + '\n\nسؤال الطالب: ' + q;
+      var gg = callModels_(gp, want, 900);
+      return json_({ ok: true, answer: (gg.text || 'مش متأكد من الإجابة دي دلوقتي — جرّب تسألني بطريقة تانية.'), provider: gg.provider || '', sources: web.map(function (w) { return { book: w.title, page: null, url: w.url, kind: 'web' }; }), grounded: false });
     }
 
     // 3) retrieval from the prepared index (server-side, so cancelled text is absent)
-    var chunks = retrieve_(q, 6);
+    //    لو الطالب طلب تلخيص «من صفحة كذا لصفحة كذا» بنجيب الصفحات نفسها مش أفضل المقاطع.
+    var sumRng = summaryRange_(q);
+    var chunks = sumRng ? rangeChunks_(sumRng, q) : [];
+    if (!chunks.length) chunks = retrieveSemantic_(q, 6) || retrieve_(q, 12);
+    // ترتيب بالقرب: المقطع اللي فيه «أركان» جنب «البيع» أولى من مقطع فيه الكلمتين في صفحتين مختلفين.
+    if (chunks.length) chunks = proximityBoost_(chunks, q);
+    // لو المقطع جزء من موضوع، نوسّع للموضوع كله (نفس الكتاب + الصفحات اللي حواليه) بدل ما نجاوب من نص مبتور.
+    if (chunks.length && !sumRng) chunks = expandChunks_(chunks, 6);
     if (!chunks.length) {
-      return json_({ ok: true, answer: 'مش لاقي الموضوع ده في كتب ومحاضرات المنصة.', grounded: false });
+      var missPrompt = 'إنت «الجمل»، مساعد طلبة كلية الحقوق. البحث في الكتب مالقاش حاجة عن الرسالة دي. ' +
+        'لو الرسالة كلام عادي رد عليها طبيعي وبالعامية من غير ما تقول «مش لاقي». ' +
+        'ولو هي سؤال دراسي، قول إنك مش لاقي ده بالظبط في الكتب بس أقدر تساعد لو وضّح اسم المادة أو الجزئية.\n\nرسالة الطالب: ' + q;
+      var missGen = callModels_(missPrompt, want, 300);
+      return json_({ ok: true, answer: (missGen.text || 'مش لاقي ده بالظبط في الكتب، بس أقدر أساعدك: قوللي اسم المادة أو الجزئية وأنا أدور تاني.'), provider: missGen.provider || '', grounded: false, sources: [] });
     }
 
     // 4) one model call, grounded strictly
-    var gen = askGemini_(q, chunks);
+    var gen = askGemini_(q, chunks, want, sumRng);
     var answer = gen.text;
-    if (answer) cache.put(ck, answer, CACHE_SECONDS);
-    return json_({ ok: true, answer: answer, geminiError: answer ? undefined : gen.error, sources: chunks.map(function (c) {
-      return { subject: c.subject, book: c.book, kind: c.kind, heading: c.heading, page: c.p };
-    }) });
+    // لو الإجابة طلعت عامة (المقطع مش خاص بالموضوع)، ندور تاني بالاسم المجرد ونعيد التوليد.
+    if (answer && isGeneric_(answer) && !sumRng) {
+      var nouns = distinctiveNouns_(q);
+      if (nouns.length) {
+        var alt = retrieve_(nouns.join(' '), 12) || [];
+        // المقطع لازم يكون فعلاً عن الكلمة المميزة (تكرار مرتين على الأقل)، مش مجرد ذكر عابر.
+        var scored = alt.map(function (c) {
+          var tt = normalise_(c.t || '');
+          var hits = 0;
+          nouns.forEach(function (n) { hits += tokenCount_(tt, n); });
+          c._noun = hits;
+          return c;
+        }).filter(function (c) { return c._noun >= 2; });
+        scored.sort(function (a, b) { return b._noun - a._noun; });
+        var hitNoun = scored.slice(0, 4);
+        if (hitNoun.length) {
+          var altGen = askGemini_(q + ' (ركّز على: ' + nouns.join(' ') + ')', expandChunks_(hitNoun, 8), want, null);
+          if (altGen && altGen.text && !isGeneric_(altGen.text) && !/مش لاقي ده في كتب/.test(altGen.text)) {
+            gen = altGen; answer = altGen.text; chunks = hitNoun;
+          }
+        }
+      }
+      if (answer && isGeneric_(answer)) {
+        return json_({ ok: true, answer: 'مش لاقي الجزء ده بالنص ده في الكتب، بس أقدر أساعدك: وضّح لي أنهي نقطة بالتحديد في «' + q + '» (مثلاً الأركان، أو الشروط، أو الآثار) وأنا أدوّر تاني.', provider: gen.provider || '', grounded: false, sources: sourcesOf_(chunks) });
+      }
+    }
+
+    // لو الموديل قال «مش لاقي» رغم إن فيه مقاطع متجبّة، نعيد مرة واحدة بطلب صريح، وبعدها رد توضيحي.
+    if (answer && /مش لاقي ده في كتب/.test(answer)) {
+      var retry = askGemini_('من فضلك جاوب على السؤال ده من المقاطع الموجودة (متكتبش إنك مش لاقي): ' + q, chunks, want, sumRng);
+      if (retry && retry.text && !/مش لاقي ده في كتب/.test(retry.text)) { gen = retry; answer = retry.text; }
+      else {
+        return json_({ ok: true, answer: 'مش لاقي الجزء ده بالظبط بالنص ده في الكتب، بس أقدر أساعدك لو وضّحت: تقصد أنهي نقطة بالتحديد في «' + q + '»؟ ولو تحب أدوّر باسم المادة أو رقم الصفحة.', provider: gen.provider || '', grounded: false, sources: sourcesOf_(chunks) });
+      }
+    }
+    if (answer) { cache.put('lastq:' + studentId, q, 1800); memPut_(studentId, q, answer); }
+    // إجابة مقطوعة (مفيهاش سطر المصدر) مش تتخزن — كانت بتفضل ٦ ساعات ناقصة للكل.
+    var looksWhole = !!(answer && /المصدر/.test(answer) && !isGeneric_(answer));
+    if (answer && looksWhole && !gen.noCache) cache.put(ck, answer, CACHE_SECONDS);
+    return json_({ ok: true, answer: answer, provider: gen.provider || '', geminiError: answer ? undefined : gen.error, sources: sourcesOf_(chunks) });
   } catch (err) {
     return json_({ ok: false, error: 'server', detail: String(err).slice(0, 200) });
   }
@@ -159,7 +541,8 @@ function reserveQuota_(studentId) {
     // سقف عدد الجلسات في اليوم: التوكن في الصفحة عمليًا عام، فحد يقدر يلفّ على studentId جديدة.
     var maxSessions = Number(props.getProperty('MAX_SESSIONS_PER_DAY') || 120);
     var isNew = !all.students[studentId];
-    if (all.platform >= cap || used >= per) return { allowed: false };
+    if (all.platform >= cap) return { allowed: false };
+    if (per > 0 && used >= per) return { allowed: false };
     if (isNew && Object.keys(all.students).length >= maxSessions) return { allowed: false };
     all.platform++;
     all.students[studentId] = used + 1;
@@ -170,33 +553,386 @@ function reserveQuota_(studentId) {
   }
 }
 
-/** Small keyword scorer over the prepared index (headings + page passages). */
+/** بناء فهرس المتجهات جوه السيرفر (المفتاح ما يطلعش بره). */
+function buildVec_() {
+  var props = PropertiesService.getScriptProperties();
+  var key = props.getProperty('FREEMODEL_KEY');
+  if (!key) { props.setProperty('BUILDVEC_STATUS', 'no_key'); return; }
+  var index = JSON.parse(DriveApp.getFileById(props.getProperty('INDEX_FILE_ID')).getBlob().getDataAsString());
+  var flat = index.flat || [];
+  var dim = Number(props.getProperty('EMB_DIM') || 512);
+  var model = props.getProperty('EMB_MODEL') || 'text-embedding-3-small';
+  var out = [], i, j;
+  var t0 = Date.now();
+  for (i = 0; i < flat.length; i += 96) {
+    if (Date.now() - t0 > 270000) { props.setProperty('BUILDVEC_STATUS', 'timeout at ' + i + '/' + flat.length); return; }
+    var batch = [];
+    for (j = i; j < Math.min(i + 96, flat.length); j++) batch.push((flat[j].h + ' ' + flat[j].t).slice(0, 600));
+    var res = UrlFetchApp.fetch('https://freemodel.in/v1/embeddings', {
+      method: 'post', contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + key }, muteHttpExceptions: true,
+      payload: JSON.stringify({ model: model, input: batch, dimensions: dim })
+    });
+    if (res.getResponseCode() !== 200) {
+      props.setProperty('BUILDVEC_STATUS', 'error http ' + res.getResponseCode() + ' at ' + i + ' :: ' + res.getContentText().slice(0, 140));
+      return;
+    }
+    var data = (JSON.parse(res.getContentText()).data) || [];
+    if (data.length !== batch.length) { props.setProperty('BUILDVEC_STATUS', 'error count ' + data.length + '/' + batch.length + ' at ' + i); return; }
+    for (var d = 0; d < data.length; d++) {
+      var v = data[d].embedding || [], s = 0, q;
+      for (q = 0; q < v.length; q++) s += v[q] * v[q];
+      s = Math.sqrt(s) || 1;
+      for (q = 0; q < v.length; q++) { var x = Math.round(v[q] / s * 127); if (x > 127) x = 127; if (x < -127) x = -127; out.push(x & 0xFF); }
+    }
+    props.setProperty('BUILDVEC_STATUS', 'running ' + Math.min(i + 96, flat.length) + '/' + flat.length);
+    Utilities.sleep(2100);
+  }
+  var payload = JSON.stringify({ model: model, dim: dim, n: flat.length, b64: Utilities.base64Encode(out) });
+  var existing = props.getProperty('VEC_FILE_ID');
+  if (existing) DriveApp.getFileById(existing).setContent(payload);
+  else { var f = DriveApp.createFile('vectors.json', payload, 'application/json'); props.setProperty('VEC_FILE_ID', f.getId()); }
+  props.setProperty('BUILDVEC_STATUS', 'done n=' + flat.length + ' dim=' + dim + ' chars=' + payload.length);
+}
+
+function runBuildVec() {
+  try { buildVec_(); } catch (e) { PropertiesService.getScriptProperties().setProperty('BUILDVEC_STATUS', 'error ' + String(e).slice(0, 160)); }
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'runBuildVec') ScriptApp.deleteTrigger(t); });
+}
+
+/** بحث دلالي: متجهات محفوظة في درايف + متجه للسؤال من freemodel. بيرجع null لو أي حاجة ناقصة. */
+var VEC_ = { k: 0, d: null };
+
+function embed_(text, key, model, dims) {
+  var props = PropertiesService.getScriptProperties();
+  var jina = props.getProperty('JINA_KEY');
+  var url, payload, auth;
+  if (jina) {
+    url = 'https://api.jina.ai/v1/embeddings';
+    auth = 'Bearer ' + jina;
+    payload = { model: props.getProperty('EMB_MODEL_JINA') || 'jina-embeddings-v3', input: [String(text).slice(0, 2000)], task: 'retrieval.query' };
+  } else {
+    var fmk = props.getProperty('FREEMODEL_KEY');
+    url = 'https://freemodel.in/v1/embeddings';
+    auth = 'Bearer ' + (fmk || '');
+    payload = { model: model || 'text-embedding-3-small', input: [String(text).slice(0, 2000)], dimensions: dims || 512 };
+  }
+  var res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: { Authorization: auth }, muteHttpExceptions: true, payload: JSON.stringify(payload) });
+  if (res.getResponseCode() !== 200) {
+    props.setProperty('EMB_LAST_ERR', 'HTTP ' + res.getResponseCode() + ' :: ' + res.getContentText().slice(0, 220));
+    return null;
+  }
+  var j = JSON.parse(res.getContentText());
+  var v = (((j.data || [])[0] || {}).embedding) || null;
+  props.setProperty('EMB_LAST_ERR', v ? 'ok len=' + v.length : 'no_embedding');
+  return v && v.length ? v : null;
+}
+
+function embedBatch_(texts) {
+  var props = PropertiesService.getScriptProperties();
+  var jina = props.getProperty('JINA_KEY');
+  var url, payload, auth;
+  if (jina) {
+    url = 'https://api.jina.ai/v1/embeddings';
+    auth = 'Bearer ' + jina;
+    payload = { model: props.getProperty('EMB_MODEL_JINA') || 'jina-embeddings-v3', input: texts, task: 'retrieval.passage' };
+  } else {
+    var fmk = props.getProperty('FREEMODEL_KEY');
+    url = 'https://freemodel.in/v1/embeddings';
+    auth = 'Bearer ' + (fmk || '');
+    payload = { model: props.getProperty('EMB_MODEL') || 'text-embedding-3-small', input: texts, dimensions: Number(props.getProperty('EMB_DIM') || 512) };
+  }
+  var res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: { Authorization: auth }, muteHttpExceptions: true, payload: JSON.stringify(payload) });
+  if (res.getResponseCode() !== 200) { props.setProperty('BUILDVEC_STATUS', 'error http ' + res.getResponseCode() + ' :: ' + res.getContentText().slice(0, 140)); return null; }
+  var data = (JSON.parse(res.getContentText()).data) || [];
+  return data.length === texts.length ? data : null;
+}
+
+function unitVec_(v) {
+  var s = 0, i;
+  for (i = 0; i < v.length; i++) s += v[i] * v[i];
+  s = Math.sqrt(s) || 1;
+  var out = [];
+  for (i = 0; i < v.length; i++) out.push(v[i] / s);
+  return out;
+}
+
+function retrieveSemantic_(q, k) {
+  var props = PropertiesService.getScriptProperties();
+  var vid = props.getProperty('VEC_FILE_ID');
+  var fmKey = props.getProperty('FREEMODEL_KEY');
+  if (!vid || !fmKey) return null;
+  try {
+    var id = props.getProperty('INDEX_FILE_ID');
+    var idxFile = DriveApp.getFileById(id);
+    var idxKey = props.getProperty('INDEX_VER') || String(idxFile.getLastUpdated().getTime());
+    if (IDX_.k !== idxKey) { IDX_.d = JSON.parse(idxFile.getBlob().getDataAsString()); IDX_.k = idxKey; }
+    var index = IDX_.d;
+    if (!index.flat) return null;
+    var vf = DriveApp.getFileById(vid);
+    var vKey = vf.getLastUpdated().getTime();
+    if (VEC_.k !== vKey) { VEC_.d = JSON.parse(vf.getBlob().getDataAsString()); VEC_.k = vKey; }
+    var V = VEC_.d;
+    if (!V || V.n !== index.flat.length) return null;
+    var qv = embed_(q, fmKey, V.model, V.dim);
+    if (!qv) return null;
+    var qn = unitVec_(qv), dim = V.dim, bin = Utilities.base64Decode(V.b64), bm = index.booksMeta || [];
+    var best = [];
+    for (var i = 0; i < V.n; i++) {
+      var s = 0, off = i * dim;
+      for (var j = 0; j < dim; j++) { var b = bin[off + j]; s += (b > 127 ? b - 256 : b) * qn[j]; }
+      best.push([s, i]);
+    }
+    best.sort(function (a, b) { return b[0] - a[0]; });
+    var out = [], per = {};
+    for (var t = 0; t < best.length && out.length < k; t++) {
+      var c = index.flat[best[t][1]];
+      if (!c) continue;
+      var m = bm[c.b] || {};
+      var bk = m.book || '?';
+      if ((per[bk] || 0) >= 2) continue;
+      per[bk] = (per[bk] || 0) + 1;
+      out.push({ score: Math.round(best[t][0] * 100) / 100, b: c.b, i: best[t][1], subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t });
+    }
+    return out.length ? out : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** Retrieval: unigrams + bigrams over a postings index, parsed once per instance. */
+var IDX_ = { k: 0, d: null };
+var SYN_ = {
+  'اركان': ['شروط', 'عناصر', 'مقومات'], 'شروط': ['اركان', 'عناصر'], 'عناصر': ['اركان', 'شروط'],
+  'عقد': ['تعاقد', 'التزام', 'اتفاق'], 'بيع': ['مبيع', 'مشتري', 'بائع'],
+  'جريمه': ['جنايه', 'جنحه', 'مخالفه'], 'بطلان': ['عدم', 'فساد', 'انعدام'],
+  'فسخ': ['انحلال', 'تفسيخ', 'انهاء'], 'رضا': ['تراضي', 'ايجاب', 'قبول'],
+  'تعويض': ['ضرر', 'مسؤوليه', 'ضمان'], 'مسؤوليه': ['تعويض', 'ضرر'],
+  'نكاح': ['زواج', 'زوجيه'], 'زواج': ['نكاح'], 'طلاق': ['تفريق', 'فسخ'],
+  'ارث': ['ميراث', 'تركه'], 'شرط': ['شروط', 'بند'],
+  'دليل': ['اثبات', 'بينه'], 'اثبات': ['دليل', 'بينه'], 'شهاده': ['شاهد', 'شهود']
+};
+
+var STOP_ = ('ايه ازاي ممكن يعني فيه فيها ده دي دا هو هي كان كانت اللي عن من في على الى الي او و لكن كمان شرح اشرح ليه لماذا متى امتى').split(' ');
+// مرادفات: الطالب بيكتب المصطلح بشكل والكتاب بشكل تاني (مثال: «ميزانية» وهو قاصد ميزان المدفوعات).
+var SYN_ = {
+  'ميزانيه': ['ميزان', 'المدفوعات', 'الاصول', 'الخصوم'],
+  'ميزان': ['المدفوعات', 'الاصول', 'الخصوم'],
+  'المدفوعات': ['ميزان', 'الميزان'],
+  'الميزان': ['المدفوعات', 'الاصول', 'الخصوم']
+};
+function queryTerms_(q) {
+  var set = {}, out = [];
+  normalise_(q).split(/\s+/).forEach(function (w) {
+    if (w.length < 3 || STOP_.indexOf(w) > -1) return;
+    [w, (w.indexOf('ال') === 0 && w.length > 4) ? w.slice(2) : '', (w.indexOf('و') === 0 && w.length > 4) ? w.slice(1) : ''].forEach(function (t) {
+      if (t && !set[t]) { set[t] = 1; out.push(t); }
+    });
+    (SYN_[w] || []).forEach(function (t) { if (!set[t]) { set[t] = 1; out.push(t); } });
+  });
+  return out;
+}
+
+function canonWord_(w) {
+  if (w.length > 4 && w.charAt(0) === '\u0648') w = w.slice(1);
+  if (w.length > 4 && w.indexOf('\u0627\u0644') === 0) w = w.slice(2);
+  return w;
+}
+
+function queryBigrams_(q) {
+  var ws = normalise_(q).split(/\s+/).filter(function (w) { return w.length >= 3; }).map(canonWord_);
+  var out = [];
+  for (var i = 0; i + 1 < ws.length; i++) out.push(ws[i] + ' ' + ws[i + 1]);
+  return out;
+}
+
+// «لخّص من صفحة 10 لصفحة 20» — بنحدد النطاق والكتاب.
+function summaryRange_(q) {
+  var t = String(q || '');
+  if (!/لخّص|لخص|تلخيص|ملخص/.test(t)) return null;
+  var m = t.match(/من\s*(?:ص(?:فحة|فحه)?\s*)?(\d{1,3})\s*(?:ل|إلى|الي|حتى)\s*(?:ص(?:فحة|فحه)?\s*)?(\d{1,3})/);
+  if (!m) return null;
+  var a = Number(m[1]), b = Number(m[2]);
+  if (!(a > 0) || b < a) return null;
+  return { from: a, to: Math.min(b, a + 60), q: t };
+}
+
+// بجيب مقاطع الكتاب في نطاق الصفحات بالترتيب (مش بالترتيب بالسكور).
+function rangeChunks_(rng, q) {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('INDEX_FILE_ID');
+  if (!id) return [];
+  var file = DriveApp.getFileById(id);
+  var key = props.getProperty('INDEX_VER') || String(file.getLastUpdated().getTime());
+  if (IDX_.k !== key) { IDX_.d = JSON.parse(file.getBlob().getDataAsString()); IDX_.k = key; }
+  var index = IDX_.d, bm = index.booksMeta || [], flat = index.flat || [];
+  var qn = normalise_(q), bi = -1, best = 0;
+  for (var i = 0; i < bm.length; i++) {
+    var nm = normalise_(bm[i].book || '');
+    if (nm && qn.indexOf(nm) > -1 && nm.length > best) { best = nm.length; bi = i; }
+  }
+  if (bi < 0) return []; // من غير اسم كتاب مش هنعرف نلخّص أنهي كتاب
+  var out = [];
+  for (var j = 0; j < flat.length; j++) {
+    var c = flat[j];
+    if (c.b !== bi || c.p < rng.from || c.p > rng.to) continue;
+    var m = bm[c.b] || {};
+    out.push({ score: 1, b: c.b, i: j, subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t });
+  }
+  out.sort(function (x, y) { return x.p - y.p; });
+  if (out.length > 40) {
+    var step = out.length / 40, slim = [];
+    for (var s2 = 0; s2 < 40; s2++) slim.push(out[Math.floor(s2 * step)]);
+    out = slim;
+  }
+  return out;
+}
+
+// سطر المصادر: صفحة رقمية دايمًا، من غير تكرار، ومفيش أي مقطع من غير صفحة (ممنوع «undefined»).
+function sourcesOf_(chunks) {
+  var seen = {}, out = [];
+  (chunks || []).forEach(function (c) {
+    if (out.length >= 4) return;
+    var pg = (c && c.p != null && c.p !== '') ? c.p : ((c && c.page != null && c.page !== '') ? c.page : null);
+    if (pg == null) return;
+    var key = String(c.book) + '|' + String(pg);
+    if (seen[key]) return;
+    seen[key] = 1;
+    out.push({ subject: c.subject, book: c.book, kind: c.kind, heading: c.heading, page: pg, p: pg, from: pg, pages: pg });
+  });
+  return out;
+}
+
+// توسيع السياق: ضيف الصفحات اللي حوالين المقطع من نفس الكتاب لحد ما الموضوع يبقى كامل.
+function expandChunks_(chunks, maxN) {
+  var limit = Number(maxN) || 10;
+  if (!chunks || !chunks.length) return chunks || [];
+  var index = IDX_.d;
+  if (!index || !index.flat) return chunks;
+  var have = {};
+  chunks.forEach(function (c) { have[String(c.book) + '|' + c.p] = 1; });
+  var extra = [];
+  chunks.forEach(function (c) {
+    if (extra.length + chunks.length >= limit) return;
+    if (c.p == null) return;
+    var p0 = Number(c.p);
+    [-1, 1].forEach(function (d) {
+      var p = p0 + d;
+      if (extra.length + chunks.length >= limit) return;
+      var key = String(c.book) + '|' + p;
+      if (have[key]) return;
+      have[key] = 1;
+      for (var i = 0; i < index.flat.length; i++) {
+        var f = index.flat[i];
+        if (f && f.p === p && String(f.b) === String(c.b)) {
+          extra.push({ score: (c.score || 0) - 0.5, b: c.b, i: i, subject: c.subject, book: c.book, kind: c.kind, heading: f.h, p: p, t: f.t });
+          break;
+        }
+      }
+    });
+  });
+  return chunks.concat(extra).sort(function (a, b) { return (b.score || 0) - (a.score || 0); });
+}
+
 function retrieve_(q, k) {
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('INDEX_FILE_ID');
   if (!id) return [];
-  var index = JSON.parse(DriveApp.getFileById(id).getBlob().getDataAsString());
-  var terms = normalise_(q).split(/\s+/).filter(function (t) { return t.length > 2; });
-  var scored = [];
-  (index.books || []).forEach(function (b) {
-    (b.sections || []).forEach(function (sec) {
-      (sec.passages || []).forEach(function (ps) {
-        var hay = normalise_(sec.heading + ' ' + ps.t);
-        var score = 0;
-        terms.forEach(function (t) { if (hay.indexOf(t) > -1) score++; });
-        if (score) {
-          // الملخصات والملازم النصية أولى من OCR الكتب: وزن أعلى لنفس عدد الكلمات المطابقة.
-          var w = b.kind === 'summary' ? 1.8 : (b.kind === 'lecture' ? 1.3 : 1);
-          scored.push({
-            score: score * w, subject: b.subject, book: b.book, kind: b.kind || 'book',
-            heading: sec.heading, p: ps.p, t: ps.t
-          });
-        }
+  var file = DriveApp.getFileById(id);
+  var key = props.getProperty('INDEX_VER') || String(file.getLastUpdated().getTime());
+  if (IDX_.k !== key) { IDX_.d = JSON.parse(file.getBlob().getDataAsString()); IDX_.k = key; }
+  var index = IDX_.d;
+  var terms = queryTerms_(q);
+  if (!terms.length) return [];
+  var scored = {}, matched = {}, bsc = {}, list = [];
+  var bm = index.booksMeta || [];
+
+  if (index.flat && index.post) {
+    var post = index.post, idf = index.idf || {}, flat = index.flat;
+    var N = flat.length || 1;
+    var distinct = [], dmat = {};
+    terms.forEach(function (t) {
+      var dfN = (post[t] || []).length / N;
+      var generic = dfN > 0.08;              // «عقد/قانون/المادة» بتتكرر في أكتر من 8% من الصفحات
+      var w = Number(idf[t] || 0) * (generic ? 0.3 : 1);
+      if (!generic) distinct.push(t);
+      (post[t] || []).forEach(function (ci) {
+        scored[ci] = (scored[ci] || 0) + w;
+        matched[ci] = (matched[ci] || 0) + 1;
+        if (!generic) dmat[ci] = 1;
       });
     });
+    queryBigrams_(q).forEach(function (t) {
+      var w = Number(idf[t] || 0);
+      (post[t] || []).forEach(function (ci) { bsc[ci] = (bsc[ci] || 0) + w; });
+    });
+    var syn = [];
+    terms.forEach(function (t) { (SYN_[t] || []).forEach(function (x) { if (terms.indexOf(x) < 0 && syn.indexOf(x) < 0) syn.push(x); }); });
+    syn.forEach(function (t) { var w = 0.6 * Number(idf[t] || 0); (post[t] || []).forEach(function (ci) { scored[ci] = (scored[ci] || 0) + w; }); });
+    var nq = normalise_(q);
+    Object.keys(scored).forEach(function (ci) {
+      var c = flat[Number(ci)];
+      if (!c) return;
+      var m = bm[c.b] || {};
+      var sc = scored[ci] * (0.45 + 0.55 * ((matched[ci] || 0) / terms.length)) + 3.0 * (bsc[ci] || 0);
+      // الكلمة المميزة (زي «بيع») لو غايبة من الصفحة، الصفحة دي مش إجابة — حتى لو فيها كل الكلمات العامة.
+      if (distinct.length && !dmat[ci]) sc *= 0.35;
+      if (nq && normalise_(c.h + ' ' + c.t).indexOf(nq) > -1) sc += 2;
+      if (m.kind === 'summary') sc += 0.1; else if (m.kind === 'lecture') sc += 0.05;
+      // أوراق الامتحانات: تخفيض في أسئلة الشرح، ورفع لما الطالب يسأل عن امتحان/أسئلة.
+      if (m.kind === 'exam') sc *= (/امتحان|اسئل|سوال/.test(nq) ? 1.3 : 0.7);
+      if ((bsc[ci] || 0) > 0) sc += 2.5;
+      var dots = (c.t.match(/\.{3,}|\u2026/g) || []).length;
+      var nums = (c.t.match(/\d+/g) || []).length;
+      if (dots >= 4 || nums >= 18) sc *= 0.35;
+      // الصفحات الطويلة بتجمع كلمات أكتر، فبنقسّم على الطول عشان المقاطع المركّزة تطلع فوق.
+      sc = sc / Math.sqrt(1 + c.t.length / 700);
+      list.push({ score: sc, b: c.b, i: Number(ci), subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t });
+    });
+  } else {
+    (index.books || []).forEach(function (b) {
+      (b.sections || []).forEach(function (sec) {
+        (sec.passages || []).forEach(function (ps) {
+          var hay = normalise_(sec.heading + ' ' + ps.t), sc = 0;
+          terms.forEach(function (t) { if (hay.indexOf(t) > -1) sc++; });
+          if (sc) list.push({ score: sc, b: -1, i: -1, subject: b.subject, book: b.book, kind: b.kind || 'book', heading: sec.heading, p: ps.p, t: ps.t });
+        });
+      });
+    });
+  }
+  list.sort(function (a, b) { return b.score - a.score; });
+  var bgs2 = queryBigrams_(q);
+  var top = list.slice(0, 1500);
+  top.forEach(function (x) {
+    var nt = normalise_(x.t).split(/\s+/).map(canonWord_).join(' ');
+    var hits = 0;
+    bgs2.forEach(function (bg) { if (nt.indexOf(bg) > -1) hits++; });
+    if (hits) x.score += 9 * hits;
   });
-  scored.sort(function (a, b) { return b.score - a.score; });
-  return scored.slice(0, k);
+  top.sort(function (a, b) { return b.score - a.score; });
+  list = top.concat(list.slice(1500));
+  var out = [], per = {};
+  for (var i = 0; i < list.length && out.length < k; i++) {
+    var bk = list[i].book || '?';
+    if ((per[bk] || 0) >= 2) continue;
+    per[bk] = (per[bk] || 0) + 1;
+    out.push(list[i]);
+  }
+  // الصفحة اللي بعد أهم مقطع بتكمّل الشرح، فبنضيفها للسياق.
+  if (index.flat && out.length) {
+    var have = {};
+    out.forEach(function (x) { have[x.i] = 1; });
+    var extra = [];
+    for (var j = 0; j < Math.min(2, out.length); j++) {
+      var ni = out[j].i + 1, nx = index.flat[ni];
+      if (nx && !have[ni] && nx.b === out[j].b) { have[ni] = 1; extra.push(nx); }
+    }
+    extra.forEach(function (c) {
+      var m = bm[c.b] || {};
+      out.push({ score: 0, subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t });
+    });
+  }
+  return out;
 }
 
 function normalise_(t) {
@@ -209,22 +945,337 @@ function normalise_(t) {
     .toLowerCase();
 }
 
-function askGemini_(q, chunks) {
-  var lastErr = '', hfErr = '';
+
+// تلخيص نطاق صفحات على أجزاء: كل مجموعة 5 صفحات أو ~2000 حرف، كل مجموعة لوحدها،
+// ولو freemodel رجّع فاضي بنعيد مرة وبعدها Groq للمجموعة دي بس.
+var SUM_RULES =
+  'إنت «الجمل» وبتلخّص للطالب نص من الكتاب بالمصري، تلخيص بيتوزع كملف — مش تلخيص حر.\n' +
+  'قواعد إلزامية:\n' +
+  '1) سيب كل العناوين زي ما هي بالظبط، ومتحوّلش عنوان لسطر عادي.\n' +
+  '2) مفيش حذف ومفيش إضافة: نضّف الكلام الزيادة بس (تكرار، أرقام صفحات، رموز سكانر مش مفهومة).\n' +
+  '3) الطول يتبع المحتوى — ممنوع تختصر صفحات كتير في فقرة واحدة.\n' +
+  '4) أي حاجة ملغية أو مش مطلوبة للطلبة تتحذف.\n' +
+  '5) اكتب تحت كل صفحة عنوانها «ص N:» وبعدها محتواها بعناوينه الأصلية. ومتكتبش أقواس ولا أسماء كتب جوه النص.\n' +
+  '6) متضيفش سطر مصدر ولا مقدمة — هيتكتبوا بره.\n';
+
+function summarizeRange_(rng, chunks, want) {
+  var book = (chunks[0] || {}).book || '';
+  var pages = [], seen = {};
+  chunks.forEach(function (c) {
+    if (seen[c.p]) return;
+    seen[c.p] = 1;
+    pages.push({ p: c.p, t: String(c.t || '').slice(0, 1200) });
+  });
+  if (!pages.length) return { text: null, error: 'summary_failed' };
+  // مجموعات 5 صفحات
+  var groups = [];
+  for (var i = 0; i < pages.length; i += 5) groups.push(pages.slice(i, i + 5));
+  function groupPrompt(g) {
+    var body = g.map(function (pg) { return 'ص ' + pg.p + ':\n' + pg.t; }).join('\n\n');
+    return SUM_RULES + '\nالنص:\n' + body + '\n\nلخّص الصفحات من ص ' + g[0].p + ' لص ' + g[g.length - 1].p + '.';
+  }
+  var gtext = groups.map(function () { return ''; });
+  function wave(idxs, provider) {
+    var got = fetchBatch_(idxs.map(function (gi) { return groupPrompt(groups[gi]); }), provider);
+    idxs.forEach(function (gi, k) { if (got[k]) gtext[gi] = got[k]; });
+  }
+  var all = groups.map(function (_, i) { return i; });
+  // التلاتة مزوّدين بالتوازي لكل مجموعة (freemodel الأولوية، وبعده Groq، وبعده OpenRouter).
+  for (var w = 0; w < all.length; w += 2) {
+    var idxs = all.slice(w, w + 2);
+    var got = fetchMulti_(idxs.map(function (gi) { return groupPrompt(groups[gi]); }));
+    idxs.forEach(function (gi, k) { if (got[k]) gtext[gi] = got[k]; });
+  }
+  // الناقص: محاولة تانية بالتوازي
+  var miss = all.filter(function (i) { return !gtext[i]; });
+  if (miss.length) {
+    var got2 = fetchMulti_(miss.map(function (gi) { return groupPrompt(groups[gi]); }));
+    miss.forEach(function (gi, k) { if (got2[k]) gtext[gi] = got2[k]; });
+  }
+  var parts = [], failed = [];
+  groups.forEach(function (g, gi) {
+    if (gtext[gi]) parts.push(gtext[gi]);
+    else g.forEach(function (pg) { failed.push(pg.p); });
+  });
+  if (!parts.length) {
+    return { text: 'مش قادر ألخّص النطاق ده دلوقتي — المزوّدين مش بيردوا. جرّب تاني بعد شوية، ولو كررت وبرضه فاضي قوللي عشان أبص على المزوّد.', error: '', noCache: true };
+  }
+  var out = 'تلخيص من ص ' + rng.from + ' لص ' + rng.to + '\n\n' + parts.join('\n\n');
+  if (failed.length) {
+    out += '\n\nملاحظة: الصفحات دي مش راضية تتلخص دلوقتي: ' + failed.join('، ') + '. الباقي فوق ملخّص زي ما هو.';
+  }
+  out += '\n\nالمصدر: ' + book + ' — ص ' + rng.from + '–' + rng.to;
+  return { text: out, error: '', partial: failed.length ? failed : undefined };
+}
+
+// نفس الفكرة لكن التلاتة مزوّدين مع بعض، والأولوية: freemodel ثم groq ثم openrouter.
+function fetchMulti_(prompts) {
+  var props = PropertiesService.getScriptProperties();
+  var out = prompts.map(function () { return ''; });
+  var fmKey = props.getProperty('FREEMODEL_KEY');
+  var gqKey = props.getProperty('GROQ_KEY');
+  var orKey = props.getProperty('OPENROUTER_KEY');
+  var fmModel = props.getProperty('FREEMODEL_MODEL') || 'deepseek-v4.1-flash-1017';
+  var gqModel = props.getProperty('GROQ_MODEL') || 'llama-3.3-70b-versatile';
+  var orModel = props.getProperty('OPENROUTER_MODEL') || 'nvidia/nemotron-3-ultra-550b-a55b:free';
+  var jobs = [], meta = [];
+  prompts.forEach(function (p, i) {
+    if (fmKey) { jobs.push({ url: 'https://freemodel.in/v1/chat/completions', method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + fmKey }, muteHttpExceptions: true, payload: JSON.stringify({ model: fmModel, messages: [{ role: 'user', content: p }], temperature: 0.3, max_tokens: 900 }) }); meta.push([i, 1]); }
+    if (gqKey) { jobs.push({ url: 'https://api.groq.com/openai/v1/chat/completions', method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + gqKey }, muteHttpExceptions: true, payload: JSON.stringify({ model: gqModel, messages: [{ role: 'user', content: p }], temperature: 0.3, max_tokens: 900 }) }); meta.push([i, 2]); }
+    if (orKey) { jobs.push({ url: 'https://openrouter.ai/api/v1/chat/completions', method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + orKey, 'HTTP-Referer': 'https://elgaml-elite.github.io', 'X-Title': 'Algaml' }, muteHttpExceptions: true, payload: JSON.stringify({ model: orModel, messages: [{ role: 'user', content: p }], temperature: 0.3, max_tokens: 900 }) }); meta.push([i, 3]); }
+  });
+  if (!jobs.length) return out;
+  var best = {};
+  try {
+    var rs = UrlFetchApp.fetchAll(jobs);
+    rs.forEach(function (r, ri) {
+      if (r.getResponseCode() !== 200) return;
+      var txt = parseChoices_(r.getContentText());
+      if (!txt) return;
+      var m = meta[ri];
+      if (!m) return;
+      if (!best[m[0]] || m[1] < best[m[0]][0]) best[m[0]] = [m[1], txt];
+    });
+  } catch (e) {}
+  Object.keys(best).forEach(function (k) { out[Number(k)] = best[k][1]; });
+  return out;
+}
+
+// دفعة واحدة بالتوازي لمزوّد واحد؛ بيرجّع نص لكل برومبت (فاضي لو فشل).
+function fetchBatch_(prompts, provider) {
+  var props = PropertiesService.getScriptProperties();
+  var out = prompts.map(function () { return ''; });
+  var jobs = [], idx = [];
+  prompts.forEach(function (p, i) {
+    if (provider === 'openrouter') {
+      var ok2 = props.getProperty('OPENROUTER_KEY');
+      if (!ok2) return;
+      var om = props.getProperty('OPENROUTER_MODEL') || 'nvidia/nemotron-3-ultra-550b-a55b:free';
+      jobs.push({ url: 'https://openrouter.ai/api/v1/chat/completions', method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + ok2, 'HTTP-Referer': 'https://elgaml-elite.github.io', 'X-Title': 'Algaml' }, muteHttpExceptions: true, payload: JSON.stringify({ model: om, messages: [{ role: 'user', content: p }], temperature: 0.3, max_tokens: 500 }) });
+    } else if (provider === 'groq') {
+      var gk = props.getProperty('GROQ_KEY');
+      if (!gk) return;
+      var gm = props.getProperty('GROQ_MODEL') || 'llama-3.3-70b-versatile';
+      jobs.push({ url: 'https://api.groq.com/openai/v1/chat/completions', method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + gk }, muteHttpExceptions: true, payload: JSON.stringify({ model: gm, messages: [{ role: 'user', content: p }], temperature: 0.3, max_tokens: 500 }) });
+    } else {
+      var fk = props.getProperty('FREEMODEL_KEY');
+      if (!fk) return;
+      var fm = props.getProperty('FREEMODEL_MODEL') || 'deepseek-v4.1-flash-1017';
+      jobs.push({ url: 'https://freemodel.in/v1/chat/completions', method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + fk }, muteHttpExceptions: true, payload: JSON.stringify({ model: fm, messages: [{ role: 'user', content: p }], temperature: 0.3, max_tokens: 500 }) });
+    }
+    idx.push(i);
+  });
+  if (!jobs.length) return out;
+  try {
+    var rs = UrlFetchApp.fetchAll(jobs);
+    rs.forEach(function (r, ri) {
+      if (r.getResponseCode() !== 200) return;
+      var txt2 = parseChoices_(r.getContentText());
+      if (txt2) out[idx[ri]] = txt2;
+    });
+  } catch (e) {}
+  return out;
+}
+
+// عنوان المقطع في البرومبت: من غير تكرار اسم المادة/الكتاب، ومن غير «ص» مرتين.
+// كلمات بتتكرر في كل سؤال ومش بتحدد الموضوع (عقد/اركان/شروط...) — بنستخدم الباقي في البحث الاحتياطي.
+var GENERIC_ = ('عقد عقود اركان اركانه شروط شروطه تعريف تعريفه شرح اشرح انواع نوع احكام حكم نظريه بحث اهميه خصائص مزايا عناصر اقسام حالات قواعد مبادئ اساس اساسيات ملخص مقارنه الفرق بين ازاي ازاى ايه ما هو هي موضوع مساله').split(' ');
+// مواضع كلمة كـ token كامل — «ميزان» مش جوه «ميزانية».
+function tokenPositions_(text, term) {
+  var out = [], i = -1, t = String(text || '');
+  while ((i = t.indexOf(term, i + 1)) > -1) {
+    var before = i === 0 ? ' ' : t.charAt(i - 1);
+    var after = i + term.length >= t.length ? ' ' : t.charAt(i + term.length);
+    if (/\s/.test(before) && /\s/.test(after)) out.push(i);
+  }
+  return out;
+}
+function tokenCount_(text, term) { return tokenPositions_(text, term).length; }
+
+// بيرفع ترتيب المقاطع اللي الكلمة المميزة فيها قريبة من الكلمة العامة (اركان/شروط/تعريف...).
+function proximityBoost_(chunks, q) {
+  var nouns = distinctiveNouns_(q);
+  var gens = [];
+  queryTerms_(q).forEach(function (w) { if (GENERIC_.indexOf(w) > -1) gens.push(w); });
+  if (!nouns.length || !gens.length) return chunks;
+  chunks.forEach(function (c) {
+    var t = normalise_(c.t || '');
+    var best = 9999;
+    nouns.forEach(function (n) {
+      tokenPositions_(t, n).forEach(function (gi) {
+        gens.forEach(function (g) {
+          tokenPositions_(t, g).forEach(function (k) {
+            var d = Math.abs(k - gi);
+            if (d < best) best = d;
+          });
+        });
+      });
+    });
+    c._prox = best;
+    if (best < 120) c.score = (c.score || 0) + 10;
+    else if (best < 300) c.score = (c.score || 0) + 4;
+  });
+  chunks.sort(function (a, b) { return (b.score || 0) - (a.score || 0); });
+  return chunks;
+}
+
+function distinctiveNouns_(q) {
+  var out = [];
+  queryTerms_(q).forEach(function (w) {
+    if (GENERIC_.indexOf(w) > -1) return;
+    if (w.length < 3) return;
+    if (out.indexOf(w) === -1) out.push(w);
+  });
+  return out;
+}
+function isGeneric_(a) {
+  return /(بصفة عامة|بشكل عام|مش خاص|مش عن الموضوع ده|المقطع المتاح|الكلام ده عام|غير محدد|مش محدد|مش بيخص|مش بيذكر)/.test(String(a || ''));
+}
+
+function headerOf_(c) {
+  var book = String(c.book || '');
+  var subj = String(c.subject || '');
+  var h = String(c.heading || '').replace(/[—–-]\s*ص\s*[0-9٠-٩]+\s*$/, '').trim();
+  if (h && h.indexOf(book) === 0) h = h.slice(book.length).replace(/^[\s—–-]+/, '').trim();
+  var parts = [];
+  if (subj && normalise_(subj) !== normalise_(book) && book.indexOf(subj) === -1) parts.push(subj);
+  parts.push(book);
+  if (h && normalise_(h) !== normalise_(book)) parts.push(h);
+  return '[' + parts.join(' — ') + ' — ص ' + c.p + ']';
+}
+
+function askGemini_(q, chunks, want, sumRng, simple) {
+  want = String(want || '').toLowerCase();
+  var lastErr = '', hfErr = '', groqErr = '', fmErr = '';
   var key = PropertiesService.getScriptProperties().getProperty('GEMINI_KEY');
-  if (!key) return { text: null, error: 'no_key' };
+  var per = sumRng ? 1200 : 700;
   var context = chunks.map(function (c) {
-    return '[' + c.subject + ' — ' + c.book + ' — ' + (c.heading || '') + ' — ص ' + c.p + ']\n' + c.t;
+    if (sumRng) return 'ص ' + c.p + ':\n' + String(c.t).slice(0, per);
+    return headerOf_(c) + '\n' + String(c.t).slice(0, per);
   }).join('\n\n');
+  if (sumRng) {
+    return summarizeRange_(sumRng, chunks, want);
+  }
+  // هل النص اللي وصل ضعيف فعلاً؟ لو كده بس نسمح بسطر «فيه تفاصيل ناقصة».
+  var ctxLen = chunks.reduce(function (a, c) { return a + String(c.t || '').length; }, 0);
+  var thin = (chunks.length < 2) || (ctxLen < 900);
+  var completeness = thin
+    ? 'لو النص فيه الموضوع ولو مش كل التفاصيل، جاوب من النص اللي فيه واذكر المصدر، وقول في الآخر إن فيه تفاصيل ناقصة تراجعها من الكتاب. '
+    : 'لو النص فيه الموضوع، جاوب منه كامل واذكر المصدر — ومتحطش أي تحذير إن فيه تفاصيل ناقصة، ولا تكتب سطر زي «راجع الكتاب» أو «فيه تفاصيل ناقصة»، طالما الإجابة والمصدر واضحين. ';
+  if (simple) {
+    var simplePrompt = 'إنت «الجمل»، مساعد طلبة كلية الحقوق. الطالب قال إنه مش فاهم، فهو محتاج نفس الشرح بشكل أبسط. ' +
+      'اشرح نفس الموضوع تاني من النص اللي تحت، بأبسط شكل: عامية مصرية، جمل قصيرة، خطوات مرقّمة 1) 2) 3)، ' +
+      'وفي الآخر مثال واحد من الحياة الواقعية، وبعده سطر «المصدر: اسم الكتاب — ص رقم الصفحة». ' +
+      'اكتب نص عادي من غير أي رموز ماركداون (من غير ** ولا ## ولا شرطات -)، وكل خطوة في سطر لوحدها. ' +
+      'متسألوش قصده إيه ومتقولش «مش لاقي». وما تخترعش حاجة مش في النص.\n\nالنص:\n' + context + '\n\nالموضوع: ' + q;
+    var sgen = callModels_(simplePrompt, want, 1800);
+    if (sgen && sgen.text) sgen.text = sgen.text;
+    return sgen;
+  }
   var prompt =
-    'إنت «الجمل»، مساعد طلبة كلية الحقوق. جاوب بالمصري وبس من النص اللي تحت. ' +
-    'لو الإجابة مش في النص قول بالحرف: «مش لاقي ده في كتب ومحاضرات المنصة» وما تخترعش حاجة. ' +
-    'لو الطالب طلب إجابة امتحان، رتّبها: عناصر الإجابة، وبعدين شرح كل عنصر، وبعدين تلخيص.\n\n' +
+    PERSONA_ + 'جاوب من النص اللي تحت بس. ' + (askGemini_._mem || '') +
+    'النص اللي تحت فيه مقاطع من كتب المنصة عن السؤال، فمينفعش تكتب «مش لاقي» طالما فيه أي مقطع ليه علاقة بالموضوع — بدل كده جاوب من أقرب مقطع ووضّح. ' +
+    'الجملة «مش لاقي ده في كتب ومحاضرات المنصة» مسموحة بس لو النص كله مش عن الموضوع خالص. ' + completeness + 'وما تخترعش حاجة مش في النص. ' +
+    'لو السؤال قانوني، رتّب الإجابة كده بالظبط:\n' +
+    'السؤال: (السؤال بكلامك)\n' +
+    'عناصر الإجابة:\n1) ...\n2) ...\n' +
+    'الإجابة:\n1) ... وكل نقطة فرعية في سطر لوحدها\n2) ...\n' +
+    'المصدر: اسم الكتاب — ص رقم الصفحة (زي ما هو في العنوان اللي بين الأقواس)\n' +
+    'وضيف مثال من الحياة الواقعية في سطر واحد لو ينفع. ' +
+    'اكتب نص عادي من غير أي رموز ماركداون (من غير ** ولا ## ولا شرطات -). ' +
+    'ولو الطالب سلّم أو قال كلام عادي، رد طبيعي قصير من غير الشكل ده.\n\n' +
     'النص:\n' + context + '\n\nسؤال الطالب: ' + q;
+
+  var gen = callModels_(prompt, want, 1800);
+  if (!thin && gen && gen.text) gen.text = stripWeakLine_(gen.text);
+  return gen;
+}
+
+// يشيل سطر «فيه تفاصيل ناقصة / راجع الكتاب» من آخر إجابة كاملة — التحذير ده للمتون الضعيفة بس.
+function stripWeakLine_(t) {
+  var lines = String(t).replace(/\s+$/, '').split('\n');
+  var last = lines.length - 1;
+  while (last >= 0 && !String(lines[last]).trim()) last--;
+  if (last < 0) return t;
+  var L = String(lines[last]).trim();
+  if (/(تفاصيل|معلومات)\s*(تانية|تانيه|أخرى|اخرى)?\s*(ناقصة|ناقص)|ناقصة\s*(تراجع|في النص)|راجع(ها|ه)\s*من\s*الكتاب/.test(L)) {
+    lines.splice(last, 1);
+    return lines.join('\n').replace(/\s+$/, '');
+  }
+  return t;
+}
+
+// نداء المزوّدين: freemodel + Groq بالتوازي، وبعدهم HF وGemini كخط أخير.
+
+// بعض ردود المزوّدين بتيجي فيها حشو قبل الـJSON (زي ": . : .")، وكمان ممكن ترجع error 200.
+function parseChoices_(raw) {
+  var txt = String(raw || '');
+  var i = txt.indexOf('{');
+  if (i > 0) txt = txt.slice(i);
+  try {
+    var j = JSON.parse(txt);
+    if (j && j.error) return '';
+    var c = (((j.choices || [])[0] || {}).message || {}).content || '';
+    return String(c).trim();
+  } catch (e) { return ''; }
+}
+
+function callModels_(prompt, want, maxTok) {
+  var mt = Number(maxTok) || 1400;
+  var props = PropertiesService.getScriptProperties();
+  var errs = [];
+  var jobs = [], names = [];
+  function add(name, url, headers, payload) {
+    if (!provOpen_(name)) { errs.push(name + ' cap'); return; }
+    jobs.push({ url: url, method: 'post', contentType: 'application/json', headers: headers, muteHttpExceptions: true, payload: payload });
+    names.push(name);
+  }
+  var msg = [{ role: 'user', content: prompt }];
+  var fmKey = props.getProperty('FREEMODEL_KEY');
+  if (fmKey && (want === '' || want === 'freemodel')) {
+    add('freemodel', 'https://freemodel.in/v1/chat/completions', { Authorization: 'Bearer ' + fmKey },
+      JSON.stringify({ model: props.getProperty('FREEMODEL_MODEL') || 'deepseek-v4.1-flash-1017', messages: msg, temperature: 0.3, max_tokens: mt }));
+  }
+  var groqKey = props.getProperty('GROQ_KEY');
+  if (groqKey && (want === '' || want === 'groq')) {
+    add('groq', 'https://api.groq.com/openai/v1/chat/completions', { Authorization: 'Bearer ' + groqKey },
+      JSON.stringify({ model: props.getProperty('GROQ_MODEL') || 'openai/gpt-oss-120b', messages: msg, temperature: 0.3, max_tokens: mt }));
+  }
+  var ghKey = props.getProperty('GITHUB_TOKEN');
+  if (ghKey && (want === '' || want === 'github')) {
+    add('github', 'https://models.github.ai/inference/chat/completions', { Authorization: 'Bearer ' + ghKey, Accept: 'application/json' },
+      JSON.stringify({ model: props.getProperty('GITHUB_MODEL') || 'openai/gpt-4o-mini', messages: msg, temperature: 0.3, max_tokens: mt }));
+  }
+  var cbKey = props.getProperty('CEREBRAS_KEY');
+  if (cbKey && (want === '' || want === 'cerebras')) {
+    add('cerebras', 'https://api.cerebras.ai/v1/chat/completions', { Authorization: 'Bearer ' + cbKey },
+      JSON.stringify({ model: props.getProperty('CEREBRAS_MODEL') || 'llama-3.3-70b', messages: msg, temperature: 0.3, max_tokens: mt }));
+  }
+  var orKey = props.getProperty('OPENROUTER_KEY');
+  if (orKey && (want === '' || want === 'openrouter')) {
+    add('openrouter', 'https://openrouter.ai/api/v1/chat/completions',
+      { Authorization: 'Bearer ' + orKey, 'HTTP-Referer': 'https://elgaml-elite.github.io', 'X-Title': 'Algaml' },
+      JSON.stringify({ model: props.getProperty('OPENROUTER_MODEL') || 'nvidia/nemotron-3-ultra-550b-a55b:free', messages: msg, temperature: 0.3, max_tokens: mt }));
+  }
+
+  // كل المزوّدين بيترموا مرة واحدة بالتوازي؛ أول رد سليم في ترتيب الأولوية هو اللي بيرجع.
+  if (jobs.length) {
+    try {
+      var rs = UrlFetchApp.fetchAll(jobs);
+      for (var ri = 0; ri < rs.length; ri++) {
+        var rr = rs[ri];
+        if (rr.getResponseCode() !== 200) { errs.push(names[ri] + ' HTTP ' + rr.getResponseCode()); continue; }
+        var txt = parseChoices_(rr.getContentText());
+        if (!txt) { errs.push(names[ri] + ' empty'); continue; }
+        provBump_(names[ri]);
+        return { text: txt, error: '', provider: names[ri] };
+      }
+    } catch (e) { errs.push('fetchAll ' + String(e).slice(0, 60)); }
+  }
 
   // Hugging Face (OpenAI-compatible router): المزوّد الأساسي لو HF_TOKEN متسجّل.
   var hfToken = PropertiesService.getScriptProperties().getProperty('HF_TOKEN');
-  if (hfToken) {
+  if (hfToken && !want && props.getProperty('HF_DEAD') !== '1') {
     var hfModel = PropertiesService.getScriptProperties().getProperty('HF_MODEL') || 'Qwen/Qwen2.5-7B-Instruct';
     var hf = UrlFetchApp.fetch('https://router.huggingface.co/v1/chat/completions', {
       method: 'post',
@@ -248,7 +1299,10 @@ function askGemini_(q, chunks) {
     }
   }
 
-  var preferred = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL');
+  if (!key || props.getProperty('GEMINI_DEAD') === '1') {
+    return { text: null, error: errs.join(' | ') || 'no_candidates' };
+  }
+  var preferred = props.getProperty('GEMINI_MODEL');
   var models = preferred ? [preferred].concat(GEMINI_MODELS) : GEMINI_MODELS;
 
   for (var i = 0; i < models.length; i++) {
@@ -262,7 +1316,7 @@ function askGemini_(q, chunks) {
         headers: { 'x-goog-api-key': key },
         payload: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.3, maxOutputTokens: 1200 }
+          generationConfig: { temperature: 0.3, maxOutputTokens: mt }
         })
       }
     );
@@ -276,8 +1330,9 @@ function askGemini_(q, chunks) {
     var text = parts.map(function (p) { return p.text || ''; }).join('').trim();
     if (text) return { text: text, error: '' };
   }
-  return { text: null, error: [hfErr, lastErr].filter(function (x) { return !!x; }).join(' | ') || 'no_candidates' };
+  return { text: null, error: errs.concat([hfErr, lastErr]).filter(function (x) { return !!x; }).join(' | ') || 'no_candidates' };
 }
+
 
 /**
  * One-off: build the chunk index from Drive PDFs.
@@ -434,3 +1489,16 @@ function hash_(s) {
   for (var i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) | 0; }
   return String(h >>> 0);
 }
+
+
+/** TEMP admin wrappers (removed after the index build). */
+function runBuildIndex() { buildIndex_(); }
+function runResetIndex() {
+  var p = PropertiesService.getScriptProperties();
+  var id = p.getProperty('INDEX_FILE_ID');
+  if (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) {} }
+  p.deleteProperty('INDEX_FILE_ID');
+  p.deleteProperty('INDEX_START');
+  console.log('reset done');
+}
+
