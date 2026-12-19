@@ -247,6 +247,16 @@ function doPost(e) {
       var pr = UrlFetchApp.fetch('https://freemodel.in/v1/chat/completions', { method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + pk }, muteHttpExceptions: true, payload: JSON.stringify({ model: pm, messages: [{ role: 'user', content: String(body.q || 'قول تمام') }], max_tokens: 120 }) });
       return json_({ ok: pr.getResponseCode() === 200, code: pr.getResponseCode(), ms: Date.now() - t1, model: pm, body: pr.getContentText().slice(0, 300) });
     }
+    if (body.action === 'probeGH' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var ghk = props.getProperty('GITHUB_TOKEN');
+      var ghm = String(body.model || props.getProperty('GITHUB_MODEL') || 'openai/gpt-4o-mini');
+      var ghr = UrlFetchApp.fetch('https://models.github.ai/inference/chat/completions', {
+        method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+        headers: { Authorization: 'Bearer ' + ghk, Accept: 'application/json' },
+        payload: JSON.stringify({ model: ghm, messages: [{ role: 'user', content: String(body.q || 'say ok') }], max_tokens: 40 })
+      });
+      return json_({ ok: true, model: ghm, code: ghr.getResponseCode(), body: String(ghr.getContentText()).slice(0, 700) });
+    }
     if (body.action === 'provs' && body.token && body.token === props.getProperty('APP_TOKEN')) {
       return json_({ ok: true, day: provDay_(), providers: provReport_() });
     }
