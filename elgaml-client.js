@@ -54,8 +54,14 @@
 
   function ready() { return !!(CFG.endpoint && CFG.token); }
 
+  var MSG = {
+    quota: 'وصلنا حدنا اليومي — جرّب تاني بكرة. وفي نفس الوقت تقدر تستخدم البحث والملخصات الجاهزة.',
+    network: 'النت قطع عندنا. جرّب تاني بعد شوية.',
+    server: 'في مشكلة عندنا دلوقتي. جرّب تاني بعد شوية.'
+  };
+
   function fail(reason) {
-    return { ok: false, answer: null, sources: [], cached: false, reason: reason };
+    return { ok: false, answer: null, sources: [], cached: false, reason: reason, message: MSG[reason] || '' };
   }
 
   /**
@@ -151,13 +157,14 @@
           };
         }),
         cached: !!d.cached,
-        reason: null
+        reason: null,
+        message: ''
       };
     }
     if (d.error === 'quota') return fail('quota');
     if (d.error === 'bad_token') return fail('bad_token');
     if (d.grounded === false) {
-      return { ok: true, answer: String(d.answer || ''), sources: [], cached: false, reason: 'not_in_material' };
+      return { ok: true, answer: String(d.answer || ''), sources: [], cached: false, reason: 'not_in_material', message: '' };
     }
     return fail('server');
   }
