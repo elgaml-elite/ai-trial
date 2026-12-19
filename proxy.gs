@@ -1223,6 +1223,7 @@ function parseChoices_(raw) {
 function callModels_(prompt, want, maxTok) {
   var mt = Number(maxTok) || 1400;
   var props = PropertiesService.getScriptProperties();
+  var key = props.getProperty('GEMINI_KEY');
   var errs = [];
   var jobs = [], names = [];
   function add(name, url, headers, payload) {
