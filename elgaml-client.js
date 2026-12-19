@@ -110,8 +110,24 @@
         if (settled) return;
         settled = true;
         if (fbTimer) { clearTimeout(fbTimer); fbTimer = null; }
+        if (shortTimer) { clearTimeout(shortTimer); shortTimer = null; }
         if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
         resolve(res);
+      }
+
+      var shortHold = null, shortTimer = null;
+      // إجابة قصيرة أوي (زي «مش لاقي») مش تستاهل تكسب السباق — بنستنى شوية يمكن التاني يجيب إجابة أحسن.
+      function accept(res) {
+        if (!res.ok) { finish(res); return; }
+        var len = String(res.answer || '').length;
+        if (!summary && len < 200) {
+          if (!shortHold) {
+            shortHold = res;
+            shortTimer = setTimeout(function () { if (shortHold) finish(shortHold); }, 5000);
+          }
+          return;
+        }
+        finish(res);
       }
 
       function fire(body) {
@@ -132,26 +148,30 @@
         });
       }
 
-      function fallback() {
+      function raceWith(provider) {
         if (settled) return;
         var b = {};
         for (var k in base) b[k] = base[k];
-        b.provider = 'groq';
+        b.provider = provider;
         b.fb = 1;
         fire(b).then(function (d) {
           var r = shape(d);
-          if (r.ok) finish(r);
+          if (r.ok) accept(r);
         });
       }
 
-      // التلخيص بياخد وقت: منعملش سباق مزوّدين عليه (البديل هيرجع تلخيص ناقص)
-      if (!summary) fbTimer = setTimeout(fallback, CFG.fallbackMs);
+      // السؤال العادي: سباق فوري — OpenRouter (أسرع مزوّد) بيتبعت في نفس لحظة الطلب العادي،
+      // وأول رد ناجح هو اللي بيتعرض. التلخيص مستثنى لأنه بياخد وقت ومحتاج التجميع الكامل.
+      if (!summary) {
+        raceWith('openrouter');
+        fbTimer = setTimeout(function () { raceWith('groq'); }, 12000); // شبكة أمان أخيرة
+      }
 
       fire(base).then(function (d) {
         var r = shape(d);
-        if (r.ok) { finish(r); return; }
+        if (r.ok) { accept(r); return; }
         if (r.reason === 'quota' || r.reason === 'bad_token') { finish(r); return; }
-        fallback(); // الأساسي فشل بسرعة — منستناش الوقت كله
+        raceWith('groq'); // الأساسي فشل بسرعة — نجرب مزوّد تاني على طول
       });
     });
   }
