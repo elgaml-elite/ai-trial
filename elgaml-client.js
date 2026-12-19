@@ -28,6 +28,7 @@
     endpoint: '',
     token: '',
     timeoutMs: 45000,
+    summaryTimeoutMs: 120000,
     fallbackMs: 6000
   };
 
@@ -49,10 +50,17 @@
     if (opts.token) CFG.token = String(opts.token);
     if (opts.timeoutMs) CFG.timeoutMs = Number(opts.timeoutMs) || CFG.timeoutMs;
     if (opts.fallbackMs) CFG.fallbackMs = Number(opts.fallbackMs) || CFG.fallbackMs;
+    if (opts.summaryTimeoutMs) CFG.summaryTimeoutMs = Number(opts.summaryTimeoutMs) || CFG.summaryTimeoutMs;
     return CFG;
   }
 
   function ready() { return !!(CFG.endpoint && CFG.token); }
+
+  /** هل الطالب طالب تلخيص نطاق صفحات؟ (النوع ده بياخد وقت أطول ومفيش سباق مزوّدين عليه) */
+  function isSummary(text) {
+    var t = String(text || '');
+    return /لخّص|لخص|تلخيص/.test(t) && /من\s*(?:ص(?:فحة|فحه)?\s*)?\d{1,3}\s*(?:ل|إلى|الي|حتى)\s*(?:ص(?:فحة|فحه)?\s*)?\d{1,3}/.test(t);
+  }
 
   var MSG = {
     quota: 'وصلنا حدنا اليومي — جرّب تاني بكرة. وفي نفس الوقت تقدر تستخدم البحث والملخصات الجاهزة.',
@@ -88,6 +96,12 @@
     if (opts.platformToken) base.platformToken = String(opts.platformToken);
     else base.token = CFG.token;
 
+    var summary = isSummary(q);
+    var waitTimer = null;
+    if (summary && typeof opts.onWait === 'function') {
+      waitTimer = setTimeout(function () { try { opts.onWait('بيتلخص… ممكن ياخد لحد دقيقتين'); } catch (e) {} }, 4000);
+    }
+
     return new Promise(function (resolve) {
       var settled = false;
       var fbTimer = null;
@@ -96,12 +110,13 @@
         if (settled) return;
         settled = true;
         if (fbTimer) { clearTimeout(fbTimer); fbTimer = null; }
+        if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
         resolve(res);
       }
 
       function fire(body) {
         var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-        var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, CFG.timeoutMs) : null;
+        var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, summary ? CFG.summaryTimeoutMs : CFG.timeoutMs) : null;
         return fetch(CFG.endpoint, {
           method: 'POST',
           // text/plain مقصودة: بتخلي الطلب "simple" فمفيش preflight على Apps Script.
@@ -129,7 +144,8 @@
         });
       }
 
-      fbTimer = setTimeout(fallback, CFG.fallbackMs);
+      // التلخيص بياخد وقت: منعملش سباق مزوّدين عليه (البديل هيرجع تلخيص ناقص)
+      if (!summary) fbTimer = setTimeout(fallback, CFG.fallbackMs);
 
       fire(base).then(function (d) {
         var r = shape(d);
@@ -203,5 +219,5 @@
     return 'المصدر: ' + parts.join(' | ');
   }
 
-  global.Elgaml = { configure: configure, send: send, ready: ready, formatSources: formatSources, DISCLOSURE: DISCLOSURE, screenUpload: screenUpload };
+  global.Elgaml = { configure: configure, send: send, ready: ready, formatSources: formatSources, DISCLOSURE: DISCLOSURE, screenUpload: screenUpload, isSummary: isSummary };
 })(window);
