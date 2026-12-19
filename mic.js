@@ -1,9 +1,9 @@
-/* الجمل — زرار المايك: الطالب يتكلم، الكلام يتحول نص، ويتبعت لوحده.
-   Web Speech API (ar-EG) — مجاني، من غير سيرفر. لو المتصفح مش داعم، الزرار مبيظهرش خالص. */
+/* الجمل — زرار المايك (toggle): دوسة تفتح التسجيل ويفضل مفتوح، ودوسة تاني تقفله.
+   النص بيتجمّع في خانة الكتابة بس — مفيش إرسال أوتوماتيك. Web Speech API بـ ar-EG. */
 (function () {
   'use strict';
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return;
+  if (!SR) return; // المتصفح مش داعم → الزرار مبيظهرش
 
   var STYLE = ''
     + '#micBtn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;'
@@ -15,7 +15,7 @@
     + '@keyframes micPulse{0%{box-shadow:0 0 0 0 rgba(192,57,43,.55)}70%{box-shadow:0 0 0 12px rgba(192,57,43,0)}100%{box-shadow:0 0 0 0 rgba(192,57,43,0)}}'
     + '#micNote{position:fixed;bottom:86px;left:50%;transform:translateX(-50%);background:rgba(20,30,25,.92);color:#fff;'
     + 'font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:8px 14px;border-radius:14px;z-index:9999;'
-    + 'opacity:0;pointer-events:none;transition:opacity .2s}'
+    + 'opacity:0;pointer-events:none;transition:opacity .2s;max-width:88vw;text-align:center}'
     + '#micNote.on{opacity:1}';
 
   function style() {
@@ -51,66 +51,94 @@
       + '<path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M19 11a7 7 0 0 1-14 0"/><path d="M12 18v3"/></svg>';
     send.parentNode.insertBefore(btn, send);
 
-    var rec = null, listening = false, finalText = '';
+    var rec = null;
+    var listening = false;   // الطالب فاتح المايك (بين ما بين فترات إعادة التشغيل)
+    var baseText = '';       // اللي كان مكتوب قبل ما يفتح المايك
+    var finals = [];         // الجمل النهائية في الجلسة دي
+    var interim = '';        // اللي لسه بيتكلم
+    var basePh = null;
 
-    function reset() {
-      listening = false;
+    function paint() {
+      var parts = [];
+      if (baseText) parts.push(baseText);
+      if (finals.length) parts.push(finals.join(' '));
+      if (interim) parts.push(interim);
+      input.value = parts.join(' ').replace(/\s+/g, ' ').trim();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function uiOn() {
+      btn.classList.add('rec');
+      btn.title = 'بيسمعك… اضغط توقف';
+      if (basePh === null) basePh = input.placeholder || '';
+      input.placeholder = 'بتسمعك… اتكلم براحتك، واضغط المايك تاني لما تخلص';
+    }
+
+    function uiOff() {
       btn.classList.remove('rec');
       btn.title = 'اتكلم بدل ما تكتب';
-      input.placeholder = input.getAttribute('data-ph') || input.placeholder;
+      if (basePh !== null) input.placeholder = basePh;
+    }
+
+    function stop() {
+      listening = false;
+      uiOff();
+      try { if (rec) rec.stop(); } catch (e) {}
     }
 
     function start() {
-      try { rec = new SR(); } catch (e) { note('المايك مش متاح دلوقتي'); return; }
+      baseText = String(input.value || '').trim();
+      finals = [];
+      interim = '';
+      listening = true;
+      uiOn();
+      run();
+    }
+
+    function run() {
+      try { rec = new SR(); } catch (e) { listening = false; uiOff(); note('المايك مش متاح دلوقتي'); return; }
       rec.lang = 'ar-EG';
-      rec.continuous = false;
+      rec.continuous = true;      // يفضل مفتوح لحد ما يدوس تاني
       rec.interimResults = true;
       rec.maxAlternatives = 1;
-      finalText = '';
-      if (!input.getAttribute('data-ph')) input.setAttribute('data-ph', input.placeholder || '');
 
-      rec.onstart = function () {
-        listening = true;
-        btn.classList.add('rec');
-        btn.title = 'بيسمعك… اضغط توقف';
-        input.placeholder = 'بتسمعك… اتكلم';
-      };
       rec.onresult = function (ev) {
-        var interim = '';
+        interim = '';
         for (var i = ev.resultIndex; i < ev.results.length; i++) {
           var r = ev.results[i];
-          if (r.isFinal) finalText += r[0].transcript;
-          else interim += r[0].transcript;
+          var txt = String(r[0].transcript || '').replace(/\s+/g, ' ').trim();
+          if (r.isFinal) { if (txt) finals.push(txt); }
+          else interim += ' ' + txt;
         }
-        var shown = (finalText + ' ' + interim).replace(/\s+/g, ' ').trim();
-        if (shown) input.value = shown;
+        paint();
       };
       rec.onerror = function (ev) {
         var e = ev && ev.error;
-        if (e === 'no-speech' || e === 'aborted') note('مسمعتش حاجة، جرّب تاني');
-        else if (e === 'not-allowed' || e === 'service-not-allowed') note('محتاج إذن المايك من المتصفح');
-        else if (e === 'network') note('النت قطع عندنا، جرّب تاني');
-        else note('مسمعتش حاجة، جرّب تاني');
+        if (e === 'no-speech') { interim = ''; return; } // مفيش كلام لسه — سيب المايك مفتوح
+        if (e === 'aborted') return;
+        if (e === 'not-allowed' || e === 'service-not-allowed') { stop(); note('محتاج إذن المايك من المتصفح'); return; }
+        if (e === 'audio-capture') { stop(); note('مفيش مايك متاح على الجهاز ده'); return; }
+        if (e === 'network') { stop(); note('النت قطع عندنا، جرّب تاني'); return; }
+        stop(); note('مسمعتش حاجة، جرّب تاني');
       };
       rec.onend = function () {
-        var t = String(finalText || '').replace(/\s+/g, ' ').trim();
-        reset();
-        if (!t) { if (input.value.trim() === '') note('مسمعتش حاجة، جرّب تاني'); return; }
-        input.value = t;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        setTimeout(function () { send.click(); }, 120);
+        // Chrome بيقفل الجلسة لوحده بعد سكوت — طالما الطالب مفتوح، نرجّع نشغّلها تاني.
+        if (listening) { setTimeout(function () { if (listening) { try { run(); } catch (e) {} } }, 250); return; }
+        interim = '';
+        paint();
+        if (!input.value.trim()) note('مسمعتش حاجة، جرّب تاني');
       };
-      try { rec.start(); } catch (e) { note('المايك مش متاح دلوقتي'); reset(); }
+      try { rec.start(); } catch (e) { listening = false; uiOff(); note('المايك مش متاح دلوقتي'); }
     }
 
     btn.addEventListener('click', function (ev) {
       ev.preventDefault();
-      if (listening) { try { rec.stop(); } catch (e) {} return; }
+      if (listening) { stop(); return; }
       start();
     });
-    // Esc = إلغاء التسجيل
+
     document.addEventListener('keydown', function (ev) {
-      if (listening && ev.key === 'Escape') { try { rec.abort(); } catch (e) {} reset(); }
+      if (listening && ev.key === 'Escape') { listening = false; uiOff(); try { rec.abort(); } catch (e) {} }
     });
   }
 
