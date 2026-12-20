@@ -453,7 +453,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v29:' + hash_(normQ_(q));
+    var ck = 'v30:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -599,8 +599,8 @@ function doPostInner(e) {
       var g2t = g2 && g2.text ? cleanAnswer_(g2.text) : '';
       if (g2t && stripSrc_(g2t).length >= 80) { gen = g2; answer = g2t; }
       else {
-        // المقاطع موجودة والمصدر جاهز، فالمشكلة في التوليد مش في الكتب: «جرّب تاني» مش «مش لاقي».
-        return json_({ ok: true, answer: 'حصلت مشكلة مؤقتة في تجهيز الإجابة — جرّب تسألني تاني بعد ثانية، وأنا هجيبها من نفس الصفحات (' + srcLine_(finalSrc).replace('المصدر: ', '') + ').', provider: 'retry', grounded: false, sources: finalSrc });
+        // الموديل رجع فاضي مرتين: بنجاوب من نص الكتاب نفسه (اقتباس) بدل «مش لاقي» أو إجابة فاضية.
+        return json_({ ok: true, answer: extractAnswer_(chunks, finalSrc), provider: 'extract', grounded: true, sources: finalSrc });
       }
     }
     answer = attachSource_(answer, finalSrc);
@@ -989,6 +989,16 @@ function dropBadCite_(txt, ctxNums) {
     return true;
   });
   return keep.join('').replace(/\n{3,}/g, '\n\n').trim();
+}
+// خطة أخيرة: اقتباس من أول مقطع بدل ما نرجع فاضي (المصدر موجود والكتب موجودة).
+function extractAnswer_(chunks, src) {
+  var c = (chunks || [])[0];
+  var t = String((c && c.t) || '').replace(/\s+/g, ' ').trim();
+  var sents = t.match(/[^.؟!\n]+[.؟!\n]*/g) || [];
+  var body = sents.slice(0, 3).join('').trim();
+  if (body.length > 420) body = body.slice(0, 420).trim() + '…';
+  if (!body) return srcLine_(src);
+  return 'من الكتاب: ' + body + '\n' + srcLine_(src);
 }
 function attachSource_(t, src) {
   var body = stripSrc_(t), line = srcLine_(src);
