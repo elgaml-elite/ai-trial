@@ -478,6 +478,23 @@ function doPostInner(e) {
     // 4) one model call, grounded strictly
     var gen = askGemini_(q, chunks, want, sumRng);
     var answer = gen.text;
+    // لو الإجابة فيها رقم مادة مش موجود في المقاطع، يبقى دي معرفة عامة مش من الكتب.
+    if (answer && !sumRng) {
+      var ctxNums = latinDigits_(chunks.map(function (c) { return String(c.t || ''); }).join(' '));
+      var badCite = function (txt) {
+        var m = latinDigits_(txt).match(/الماد(?:ة|ه)\s*\d{1,4}/g) || [];
+        for (var i2 = 0; i2 < m.length; i2++) {
+          var num = m[i2].replace(/[^0-9]/g, '');
+          if (num && ctxNums.indexOf(num) < 0) return true;
+        }
+        return false;
+      };
+      if (badCite(answer)) {
+        var strictGen = askGemini_(q + ' (اكتب أرقام المواد اللي في النص بس، ومتكتبش رقم مادة مش موجودة في النص)', chunks, want, sumRng);
+        if (strictGen && strictGen.text && !badCite(strictGen.text)) { gen = strictGen; answer = strictGen.text; }
+        else { return json_({ ok: true, answer: missAnswer_(q, LAST_NEAR_), provider: 'miss', grounded: false, sources: [] }); }
+      }
+    }
     // لو الإجابة طلعت عامة (المقطع مش خاص بالموضوع)، ندور تاني بالاسم المجرد ونعيد التوليد.
     if (answer && isGeneric_(answer) && !sumRng) {
       var nouns = distinctiveNouns_(q);
@@ -1011,6 +1028,12 @@ function retrieve_(q, k) {
   });
 
   list.sort(function (a, b) { return b.score - a.score; });
+  // سؤال مدني ميتجاوبش من كتاب دولي/إثبات: بنفلتر على مادة السؤال لما نعرفها.
+  var subjQ = subjectOfQ_(q);
+  if (subjQ && list.length) {
+    var same = list.filter(function (x) { var sb = subjectOfBook_(x.book); return !sb || sb === subjQ; });
+    if (same.length) list = same;
+  }
   LAST_NEAR_ = list.slice(0, 8);
   if (forceMiss) return [];
 
@@ -1041,6 +1064,42 @@ function retrieve_(q, k) {
     });
   }
   return out;
+}
+
+// مادة الكتاب من اسمه: عشان سؤال مدني ميتجاوبش من كتاب دولي أو إثبات.
+var SUBJ_OF_ = [
+  [/اثبات|إثبات/, 'اثبات'],
+  [/اداري|إداري/, 'اداري'],
+  [/عقوبات|جنائ|جناي|جريم/, 'جنائي'],
+  [/شريعه|شريعة|فقه/, 'شريعه'],
+  [/دولي/, 'دولي'],
+  [/مدني|التزام|عقود/, 'مدني'],
+  [/تجاري|نقود|بنوك|اقتصاد/, 'اقتصاد'],
+  [/دستور/, 'دستور'],
+  [/مرافعات/, 'مرافعات']
+];
+function subjectOfBook_(b) {
+  var n = normalise_(b || '');
+  for (var i = 0; i < SUBJ_OF_.length; i++) if (SUBJ_OF_[i][0].test(n)) return SUBJ_OF_[i][1];
+  return '';
+}
+// مادة السؤال من كلماته. الترتيب مهم: شريعة قبل مدني عشان «عقد النكاح».
+var TOPIC_SUBJ_ = [
+  [/(نكاح|طلاق|ميراث|ارث|وصيه|وقف|نفقه|حضانه|لعان|رجعه|عده)/, 'شريعه'],
+  [/(جريمه|جنايه|جنحه|عقوبه|قصد جنائي|ركن مادي|شروع|قتل|سرقه|نصب|تزوير|احتيال|دفاع شرعي)/, 'جنائي'],
+  [/(قرار اداري|الغاء القرار|القضاء الاداري|محكمه القضاء|موظف عام|تاديب|اختصاص المحكمه الاداريه)/, 'اداري'],
+  [/(معاينه|خبره|اقرار|شهاده|يمين|قرينه|دليل|بينه|محضر|اثبات الحاله)/, 'اثبات'],
+  [/(عيوب الرضا|الرضا|عقد|عقود|التزام|بيع|ايجار|تعويض|مسؤوليه تقصيريه|بطلان|فسخ|اثراء|وفاء|رهن|كفاله|وكاله|شرط جزائي)/, 'مدني']
+];
+function subjectOfQ_(q) {
+  var n = normalise_(q);
+  var explicit = subjectOfBook_(n);
+  if (explicit) return explicit;
+  for (var i = 0; i < TOPIC_SUBJ_.length; i++) if (TOPIC_SUBJ_[i][0].test(n)) return TOPIC_SUBJ_[i][1];
+  return '';
+}
+function latinDigits_(t) {
+  return String(t || '').replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); });
 }
 
 // رسالة «مش لاقي»: من غير أي مثال من الحياة، وبأقرب ٣ عناوين موجودة فعلاً في الكتب.
