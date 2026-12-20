@@ -447,7 +447,7 @@ function doPostInner(e) {
         var isMat = MATERIAL_.test(normalise_(q)) || !!subjectOfQ_(q);
         var np = 'إنت «الجمل»، مساعد طلبة كلية الحقوق. الطالب بيسأل عن معنى «' + term + '». ' +
           (isMat ? 'المصطلح ده مش موجود في كتب المنصة، فقول في أول سطر إنه مش في الكتب، وبعدها ' : '') +
-          'متقولش إن الشرح ده من الكتاب.\n\nالمصطلح: ' + term;
+          'اشرحه من معرفتك العامة في تلات سطور بالعامية المصرية + مثال قصير، ومتقولش إن الشرح ده من الكتاب.\n\nالمصطلح: ' + term;
         var ng = callModels_(np, want, 700);
         return json_({ ok: true, answer: cleanAnswer_(ng.text || 'مش متأكد من معناه دلوقتي — جرّب تسألني بطريقة تانية.'), provider: ng.provider || '', grounded: false, sources: [] });
       }
