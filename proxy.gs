@@ -407,7 +407,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v17:' + hash_(normQ_(q));
+    var ck = 'v18:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) return json_({ ok: true, answer: hit, cached: true });
 
@@ -970,6 +970,7 @@ function retrieve_(q, k) {
     var c = flat[Number(ci)];
     if (!c) return;
     var m = bm[c.b] || {};
+    if (String(c.t || '').length < 120) return;      // صفحة عنوان/غلاف مش إجابة
     var nt = normalise_(c.t || ''), nh = normalise_(c.h || '');
     var sc = 0, hits = 0;
     anchors.forEach(function (a) {
@@ -984,7 +985,7 @@ function retrieve_(q, k) {
     });
     bigrams.forEach(function (bg) { if (nt.indexOf(bg) > -1) sc += 1.2; });
     var L = String(c.t || '').length;
-    if (L < 200) sc *= 0.55;                 // صفحة عنوان أو فهرس مش إجابة
+    if (L < 300) sc *= 0.35;                 // صفحة عنوان أو فهرس مش إجابة
     else if (L > 1400) sc /= Math.sqrt(1 + (L - 1400) / 1400);
     var dots = (c.t.match(/\.{3,}|\u2026/g) || []).length;
     var nums = (c.t.match(/\d+/g) || []).length;
