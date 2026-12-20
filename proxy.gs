@@ -453,7 +453,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v27:' + hash_(normQ_(q));
+    var ck = 'v28:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -542,9 +542,13 @@ function doPostInner(e) {
         return false;
       };
       if (badCite(answer)) {
-        var strictGen = askGemini_(q + ' (اكتب أرقام المواد اللي في النص بس، ومتكتبش رقم مادة مش موجودة في النص)', chunks, want, sumRng);
-        if (strictGen && strictGen.text && !badCite(strictGen.text)) { gen = strictGen; answer = strictGen.text; }
-        else { return json_({ ok: true, answer: missAnswer_(q, LAST_NEAR_), provider: 'miss', grounded: false, sources: [] }); }
+        var trimmed = dropBadCite_(answer, ctxNums);
+        if (trimmed && trimmed.length >= 120 && !badCite(trimmed)) { answer = trimmed; gen.text = trimmed; }
+        else {
+          var strictGen = askGemini_(q + ' (اكتب أرقام المواد اللي في النص بس، ومتكتبش رقم مادة مش موجودة في النص)', chunks, want, sumRng);
+          if (strictGen && strictGen.text && !badCite(strictGen.text)) { gen = strictGen; answer = strictGen.text; }
+          else { return json_({ ok: true, answer: missAnswer_(q, LAST_NEAR_), provider: 'miss', grounded: false, sources: [] }); }
+        }
       }
     }
     // لو الإجابة طلعت عامة (المقطع مش خاص بالموضوع)، ندور تاني بالاسم المجرد ونعيد التوليد.
@@ -587,6 +591,14 @@ function doPostInner(e) {
     // مفيش مقطع مقتبس منه = مفيش سطر مصدر = الإجابة مش مسموحة.
     if (!finalSrc.length) {
       return json_({ ok: true, answer: missAnswer_(q, LAST_NEAR_), provider: 'miss', grounded: false, sources: [] });
+    }
+    // موديل رجع فاضي أو سطر مصدر بس: نجرب مرة واحدة على مزود تاني، وإلا «مش لاقي» (ممنوع إجابة فاضية).
+    var bodyChk = stripSrc_(answer);
+    if (!bodyChk || bodyChk.length < 80) {
+      var g2 = askGemini_(q, chunks, 'cloudflare', sumRng);
+      var g2t = g2 && g2.text ? cleanAnswer_(g2.text) : '';
+      if (g2t && stripSrc_(g2t).length >= 80) { gen = g2; answer = g2t; }
+      else { return json_({ ok: true, answer: missAnswer_(q, LAST_NEAR_), provider: 'miss', grounded: false, sources: [] }); }
     }
     answer = attachSource_(answer, finalSrc);
     if (answer) { cache.put('lastq:' + studentId, q, 1800); memPut_(studentId, q, answer); }
@@ -961,6 +973,19 @@ function stripSrc_(t) {
     if (l) out.push(l);
   });
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+// لو الموديل كتب رقم مادة مش موجود في المقاطع، بنشيل الجملة دي بس بدل ما نرمي الإجابة كلها.
+function dropBadCite_(txt, ctxNums) {
+  var segs = String(txt || '').match(/[^.؟!\n]+[.؟!\n]*/g) || [];
+  var keep = segs.filter(function (sg) {
+    var m = latinDigits_(sg).match(/الماد(?:ة|ه)\s*\d{1,4}/g) || [];
+    for (var i = 0; i < m.length; i++) {
+      var n = m[i].replace(/[^0-9]/g, '');
+      if (n && ctxNums.indexOf(n) < 0) return false;
+    }
+    return true;
+  });
+  return keep.join('').replace(/\n{3,}/g, '\n\n').trim();
 }
 function attachSource_(t, src) {
   var body = stripSrc_(t), line = srcLine_(src);
