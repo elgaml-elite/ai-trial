@@ -564,6 +564,11 @@ function platformStudent_(body, props) {
   if (body.token && body.token === props.getProperty('APP_TOKEN') && !strict) {
     return String(body.studentId || '').slice(0, 40) || 'anon';
   }
+  // مفتاح الصفحة العام: بيسمح بس بالأسئلة العادية (بالحدود اليومية)، ومش بيفتح أي أداة إدارة.
+  var pageKey = props.getProperty('PAGE_KEY');
+  if (pageKey && body.pageKey && String(body.pageKey) === pageKey) {
+    return 'pv:' + (String(body.studentId || 'anon').slice(0, 30) || 'anon');
+  }
   var secret = props.getProperty('PLATFORM_SECRET');
   var tok = String(body.platformToken || '');
   if (!secret || !tok) return null;
