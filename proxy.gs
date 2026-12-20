@@ -338,6 +338,14 @@ function doPostInner(e) {
       tryFetch('ddg_api', 'https://api.duckduckgo.com/?q=' + encodeURIComponent(qq) + '&format=json&no_html=1');
       return json_({ ok: true, q: qq, res: res, wikiResults: webSearch_(qq, 3) });
     }
+    if (body.action === 'idxBooks' && body.token && body.token === props.getProperty('APP_TOKEN')) {
+      var ib = props.getProperty('INDEX_FILE_ID');
+      var ibf = DriveApp.getFileById(ib);
+      var ibk = props.getProperty('INDEX_VER') || String(ibf.getLastUpdated().getTime());
+      if (IDX_.k !== ibk) { IDX_.d = JSON.parse(ibf.getBlob().getDataAsString()); IDX_.k = ibk; }
+      var ibm = (IDX_.d.booksMeta || []);
+      return json_({ ok: true, n: (IDX_.d.flat || []).length, books: ibm.map(function (b) { return { book: b.book, subject: b.subject, kind: b.kind }; }) });
+    }
     if (body.action === 'debugQ' && body.token && body.token === props.getProperty('APP_TOKEN')) {
       var idq = props.getProperty('INDEX_FILE_ID');
       var fq = DriveApp.getFileById(idq);
@@ -1028,7 +1036,9 @@ function retrieve_(q, k) {
     if (xterms.length) {
       var xh = 0;
       xterms.forEach(function (t) { if (tokenCount_(nt, t)) xh++; });
-      if (xh >= 2) sc += 0.9 * xh;          // الصيغة الامتحانية اتفكّت لعناصرها
+      if (xh >= 2) sc += 1.6 * xh;          // الصيغة الامتحانية اتفكّت لعناصرها
+      // سؤال «أركان الجريمة» مش سؤال شروع: الصفحات اللي كلها شروع متطلعش فوق.
+      if (xh >= 2 && /شروع/.test(nt) && !/شروع/.test(nq)) sc *= 0.55;
     }
     var L = String(c.t || '').length;
     if (L < 300) sc *= 0.35;                 // صفحة عنوان أو فهرس مش إجابة
@@ -1128,6 +1138,8 @@ function cleanAnswer_(t) {
     ln = ln.replace(/^\s*#{1,6}\s*/, '')
            .replace(/\*\*|__|`/g, '')
            .replace(/^\s*[-*+]\s+/, '• ')
+           // أي حرف مش عربي ولا لاتيني ولا رقم ولا ترقيم معروف بيتشال (كان بيطلع حروف صيني جوه الكلمة)
+           .replace(/[^\u0621-\u064Aa-zA-Z0-9\s\u060C\u061B\u061F\u0660-\u0669.,:;!?()\[\]{}«»\-–—/•%+='"]/g, '')
            .replace(/\s+$/, '');
     keep.push(ln);
   }
