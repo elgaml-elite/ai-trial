@@ -191,7 +191,36 @@ function smallTalk_(kind, q) {
   return '';
 }
 
+// ===== حراسة عامة: أي مسار بيرجع JSON بميم-تايب JSON، ومفيش استثناء بيطلع للمتصفح =====
+// Apps Script لو رمى استثناء بيرد صفحة HTML من غير هيدر CORS، والمتصفح بيشوفها
+// «Failed to fetch» ويكاش الفشل. الحل: كل حاجة جوه try/catch وترجع ContentService JSON.
+var T0_ = Date.now();
+function elapsed_() { return Date.now() - T0_; }
+
 function doPost(e) {
+  T0_ = Date.now();
+  try {
+    var b = {};
+    try { b = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (pe) { b = {}; }
+    if (String(b.action) === 'ping') return json_({ ok: true, pong: true, ms: elapsed_() });
+    return doPostInner(e);
+  } catch (err) {
+    return json_({ ok: false, error: 'server', message: String((err && err.message) || err).slice(0, 200) });
+  }
+}
+
+function doGet(e) {
+  T0_ = Date.now();
+  try {
+    var p = (e && e.parameter) || {};
+    if (String(p.action) === 'ping') return json_({ ok: true, pong: true, ms: elapsed_() });
+    return doGetInner(e);
+  } catch (err) {
+    return json_({ ok: false, error: 'server', message: String((err && err.message) || err).slice(0, 200) });
+  }
+}
+
+function doPostInner(e) {
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var props = PropertiesService.getScriptProperties();
@@ -474,7 +503,7 @@ function doPost(e) {
   }
 }
 
-function doGet(e) {
+function doGetInner(e) {
   var p = (e && e.parameter) || {};
   var props = PropertiesService.getScriptProperties();
   if (p.token && p.token === props.getProperty('APP_TOKEN')) {
@@ -1271,6 +1300,7 @@ function callModels_(prompt, want, maxTok) {
 
   // كل المزوّدين بيترموا مرة واحدة بالتوازي؛ أول رد سليم في ترتيب الأولوية هو اللي بيرجع.
   if (jobs.length) {
+    if (elapsed_() > 38000) return { text: '', error: 'deadline', provider: '' };
     try {
       var rs = UrlFetchApp.fetchAll(jobs);
       for (var ri = 0; ri < rs.length; ri++) {
