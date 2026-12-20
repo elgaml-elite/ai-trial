@@ -896,7 +896,7 @@ function sourcesOf_(chunks) {
     var key = String(c.book) + '|' + String(pg);
     if (seen[key]) return;
     seen[key] = 1;
-    out.push({ subject: c.subject, book: c.book, kind: c.kind, heading: c.heading, page: pg, p: pg, from: pg, pages: pg });
+    out.push({ subject: c.subject, book: displayBook_(c.book, c.subject), kind: c.kind, heading: c.heading, page: pg, p: pg, from: pg, pages: pg });
   });
   return out;
 }
@@ -1047,14 +1047,14 @@ function retrieve_(q, k) {
     var nums = (c.t.match(/\d+/g) || []).length;
     if (dots >= 4 || nums >= 18) sc *= 0.5;
     if (m.kind === 'exam') sc *= (/امتحان|اسئل|سوال/.test(nq) ? 1.2 : 0.6);
-    list.push({ score: sc, b: c.b, i: Number(ci), subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t, distinctHit: true });
+    list.push({ score: sc, b: c.b, i: Number(ci), subject: m.subject, subj: (subjectOfBook_(m.subject || '') || subjectOfBook_(m.book || '')), book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t, distinctHit: true });
   });
 
   list.sort(function (a, b) { return b.score - a.score; });
   // سؤال مدني ميتجاوبش من كتاب دولي/إثبات: بنفلتر على مادة السؤال لما نعرفها.
   var subjQ = subjectOfQ_(q);
   if (subjQ && list.length) {
-    var same = list.filter(function (x) { var sb = subjectOfBook_(x.book); return !sb || sb === subjQ; });
+    var same = list.filter(function (x) { return !x.subj || x.subj === subjQ; });
     if (same.length) list = same;
   }
   LAST_NEAR_ = list.slice(0, 8);
@@ -1164,6 +1164,16 @@ function expandTerms_(q) {
     }
   }
   return out;
+}
+
+// أسماء الملفات العامة («ملخص الكتاب الاول») بتطلع في سطر المصدر باسمها + المادة.
+function displayBook_(book, subject) {
+  var b = String(book || '').replace(/\s+/g, ' ').trim();
+  var sj = String(subject || '').replace(/\s+/g, ' ').trim();
+  if (!sj) return b;
+  if (subjectOfBook_(b)) return b;                       // الاسم نفسه فيه المادة
+  if (normalise_(b).indexOf(normalise_(sj)) > -1) return b;
+  return b + ' — ' + sj;
 }
 
 // رسالة «مش لاقي»: من غير أي مثال من الحياة، وبأقرب ٣ عناوين موجودة فعلاً في الكتب.
@@ -1382,7 +1392,7 @@ function isGeneric_(a) {
 }
 
 function headerOf_(c) {
-  var book = String(c.book || '');
+  var book = displayBook_(c.book, c.subject);
   var subj = String(c.subject || '');
   var h = String(c.heading || '').replace(/[—–-]\s*ص\s*[0-9٠-٩]+\s*$/, '').trim();
   if (h && h.indexOf(book) === 0) h = h.slice(book.length).replace(/^[\s—–-]+/, '').trim();
