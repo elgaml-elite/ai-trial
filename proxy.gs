@@ -432,6 +432,10 @@ function doPostInner(e) {
         var cg2 = callModels_(chatPrompt, 'cloudflare', 400);
         chatTxt = cleanAnswer_((cg2 && cg2.text) || '');
       }
+      if (!chatTxt || chatTxt.length < 25) {
+        // أسئلة الرأي: رد متوازن جاهز بدل «تحت أمرك».
+        if (/(رايك|رأيك|تنصحني|بتفكر|وجهه نظرك|وجهة نظرك|تفتكر ايه)/.test(normalise_(q))) chatTxt = opinionFallback_(q);
+      }
       return json_({ ok: true, answer: chatTxt || 'تحت أمرك، قوللي تحب نتكلم في إيه؟', provider: chatGen.provider || '', sources: [] });
     }
 
@@ -458,7 +462,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v31:' + hash_(normQ_(q));
+    var ck = 'v32:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -1010,6 +1014,13 @@ function extractAnswer_(chunks, src) {
   if (body.length > 420) body = body.slice(0, 420).trim() + '…';
   if (!body) return srcLine_(src);
   return 'من الكتاب: ' + body + '\n' + srcLine_(src);
+}
+// سؤال رأي والموديل رجع فاضي: نعرض الرأيين ونقفل بسؤال، من غير ما ننسب رأي لنفسنا.
+function opinionFallback_(q) {
+  return 'السؤال ده فيه رأيان، ومش هقولك رأيي كأنه إجابة صح:\n' +
+    '• اللي مع الاتجاه ده: فيه اعتبارات بتدعمه، زي حماية المجتمع وردع اللي بيهدد غيره، وإن فيه حالات تستاهل رد فعل قوي.\n' +
+    '• اللي ضده: وفيه اعتبارات بتدعم العكس، زي حقوق الفرد، وخطر الغلط اللي ميتصلحش لو اتنفذ حكم في غير محله، وإن العقوبات البديلة بتحقق نفس الهدف.\n' +
+    'إنت شايف إيه؟ ولو قولتلي المادة أو الحالة اللي بتفكر فيها، أقدر أوريك النصوص اللي بتتكلم عنها في كتبك.';
 }
 function attachSource_(t, src) {
   var body = stripSrc_(t), line = srcLine_(src);
