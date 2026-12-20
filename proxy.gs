@@ -427,7 +427,12 @@ function doPostInner(e) {
         'متكتفيش بسؤال للطالب من غير ما تجاوب. ' +
         'ولو حسيت إنه بيحاول يسأل سؤال دراسي بس مش واضح، اسأله يوضّح.\n\nرسالة الطالب: ' + q;
       var chatGen = callModels_(chatPrompt, want, 400);
-      return json_({ ok: true, answer: cleanAnswer_(chatGen.text || 'تحت أمرك، قوللي تحب نتكلم في إيه؟'), provider: chatGen.provider || '', sources: [] });
+      var chatTxt = cleanAnswer_(chatGen.text || '');
+      if (!chatTxt || chatTxt.length < 25) {
+        var cg2 = callModels_(chatPrompt, 'cloudflare', 400);
+        chatTxt = cleanAnswer_((cg2 && cg2.text) || '');
+      }
+      return json_({ ok: true, answer: chatTxt || 'تحت أمرك، قوللي تحب نتكلم في إيه؟', provider: chatGen.provider || '', sources: [] });
     }
 
     var cache = CacheService.getScriptCache();
@@ -453,7 +458,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v30:' + hash_(normQ_(q));
+    var ck = 'v31:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -489,7 +494,13 @@ function doPostInner(e) {
       }
       var dg = defineAnswer_(term, expandChunks_(dch.slice(0, 4), 8), want);
       var dgSrc = sourcesOf_(dch);
-      var dgTxt = cleanAnswer_(dg.text || 'مش لاقي تعريف واضح للمصطلح ده في النصوص المتاحة.');
+      var dgTxt = cleanAnswer_(dg.text || '');
+      if (!dgTxt || stripSrc_(dgTxt).length < 60) {
+        // الموديل رجع فاضي: اقتباس من نص الكتاب نفسه بدل «مش لاقي تعريف».
+        var dg2 = defineAnswer_(term, expandChunks_(dch.slice(0, 4), 8), 'cloudflare');
+        var dg2t = dg2 && dg2.text ? cleanAnswer_(dg2.text) : '';
+        dgTxt = (dg2t && stripSrc_(dg2t).length >= 60) ? dg2t : extractAnswer_(dch, dgSrc);
+      }
       return json_({ ok: true, answer: dgSrc.length ? attachSource_(dgTxt, dgSrc) : dgTxt, provider: dg.provider || '', sources: dgSrc });
     }
 
