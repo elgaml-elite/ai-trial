@@ -764,17 +764,19 @@ var SYN_ = {
   'تعويض': ['ضرر', 'مسؤوليه', 'ضمان'], 'مسؤوليه': ['تعويض', 'ضرر'],
   'نكاح': ['زواج', 'زوجيه'], 'زواج': ['نكاح'], 'طلاق': ['تفريق', 'فسخ'],
   'ارث': ['ميراث', 'تركه'], 'شرط': ['شروط', 'بند'],
-  'دليل': ['اثبات', 'بينه'], 'اثبات': ['دليل', 'بينه'], 'شهاده': ['شاهد', 'شهود']
+  'دليل': ['اثبات', 'بينه'], 'اثبات': ['دليل', 'بينه'], 'شهاده': ['شاهد', 'شهود'],
+  'ميزانيه': ['ميزان', 'المدفوعات'], 'ميزان': ['المدفوعات', 'الميزان'],
+  'معاينه': ['خبره', 'انتقال', 'محضر'], 'خبره': ['معاينه', 'خبير', 'تقرير'],
+  'حجه': ['دليل', 'اثبات'], 'قرينه': ['دليل', 'اثبات', 'حجه'],
+  'اقرار': ['اعتراف', 'اثبات'], 'يمين': ['حلف', 'اثبات', 'دليل'],
+  'جريمه': ['جنايه', 'جنحه', 'مخالفه'], 'عقوبه': ['جزاء', 'جريمه'],
+  'اداري': ['اداره', 'قرار', 'الغاء'], 'قرار': ['اداري', 'الغاء', 'طعن'],
+  'مسؤليه': ['تعويض', 'ضرر', 'تقصير'], 'ضرر': ['تعويض', 'مسؤليه']
 };
 
 var STOP_ = ('ايه ازاي ممكن يعني فيه فيها ده دي دا هو هي كان كانت اللي عن من في على الى الي او و لكن كمان شرح اشرح ليه لماذا متى امتى').split(' ');
 // مرادفات: الطالب بيكتب المصطلح بشكل والكتاب بشكل تاني (مثال: «ميزانية» وهو قاصد ميزان المدفوعات).
-var SYN_ = {
-  'ميزانيه': ['ميزان', 'المدفوعات', 'الاصول', 'الخصوم'],
-  'ميزان': ['المدفوعات', 'الاصول', 'الخصوم'],
-  'المدفوعات': ['ميزان', 'الميزان'],
-  'الميزان': ['المدفوعات', 'الاصول', 'الخصوم']
-};
+
 function queryTerms_(q) {
   var set = {}, out = [];
   normalise_(q).split(/\s+/).forEach(function (w) {
@@ -846,7 +848,7 @@ function rangeChunks_(rng, q) {
 function sourcesOf_(chunks) {
   var seen = {}, out = [];
   (chunks || []).forEach(function (c) {
-    if (out.length >= 4) return;
+    if (out.length >= 2) return;
     var pg = (c && c.p != null && c.p !== '') ? c.p : ((c && c.page != null && c.page !== '') ? c.page : null);
     if (pg == null) return;
     var key = String(c.book) + '|' + String(pg);
@@ -930,7 +932,7 @@ function retrieve_(q, k) {
       var m = bm[c.b] || {};
       var sc = scored[ci] * (0.45 + 0.55 * ((matched[ci] || 0) / terms.length)) + 3.0 * (bsc[ci] || 0);
       // الكلمة المميزة (زي «بيع») لو غايبة من الصفحة، الصفحة دي مش إجابة — حتى لو فيها كل الكلمات العامة.
-      if (distinct.length && !dmat[ci]) sc *= 0.35;
+      if (distinct.length && !dmat[ci]) sc *= 0.08;
       if (nq && normalise_(c.h + ' ' + c.t).indexOf(nq) > -1) sc += 2;
       if (m.kind === 'summary') sc += 0.1; else if (m.kind === 'lecture') sc += 0.05;
       // أوراق الامتحانات: تخفيض في أسئلة الشرح، ورفع لما الطالب يسأل عن امتحان/أسئلة.
@@ -941,7 +943,7 @@ function retrieve_(q, k) {
       if (dots >= 4 || nums >= 18) sc *= 0.35;
       // الصفحات الطويلة بتجمع كلمات أكتر، فبنقسّم على الطول عشان المقاطع المركّزة تطلع فوق.
       sc = sc / Math.sqrt(1 + c.t.length / 700);
-      list.push({ score: sc, b: c.b, i: Number(ci), subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t });
+      list.push({ score: sc, b: c.b, i: Number(ci), subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t, distinctHit: (!distinct.length || !!dmat[ci]) });
     });
   } else {
     (index.books || []).forEach(function (b) {
@@ -961,7 +963,7 @@ function retrieve_(q, k) {
     var nt = normalise_(x.t).split(/\s+/).map(canonWord_).join(' ');
     var hits = 0;
     bgs2.forEach(function (bg) { if (nt.indexOf(bg) > -1) hits++; });
-    if (hits) x.score += 9 * hits;
+    if (hits) x.score += 9 * hits * ((x.distinctHit === false) ? 0.15 : 1);
   });
   top.sort(function (a, b) { return b.score - a.score; });
   list = top.concat(list.slice(1500));
