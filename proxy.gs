@@ -462,7 +462,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v32:' + hash_(normQ_(q));
+    var ck = 'v33:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -518,7 +518,22 @@ function doPostInner(e) {
         'أي سؤال عن أخبار أو أحداث جارية أو أسعار أو مواعيد أو مناصب: ممنوع تذكر أسماء أو تواريخ أو أرقام أو تفاصيل من معرفتك — قول في سطر واحد إنك مش متابع الأخبار اللحظية، ووجّهه للمصدر الرسمي (الموقع الرسمي أو البنك المركزي أو الجهة المعنية) وهو يتأكد بنفسه. ' +
         'متكتبش روابط بصيغة ماركداون.' + webTxt + '\n\nسؤال الطالب: ' + q;
       var gg = callModels_(gp, want, 900);
-      return json_({ ok: true, answer: cleanAnswer_(gg.text || 'مش متأكد من الإجابة دي دلوقتي — جرّب تسألني بطريقة تانية.'), provider: gg.provider || '', sources: web.map(function (w) { return { book: w.title, page: null, url: w.url, kind: 'web' }; }), grounded: false });
+      var gTxt = cleanAnswer_(gg.text || '');
+      if (!gTxt || gTxt.length < 25) {
+        var gg2 = callModels_(gp, 'cloudflare', 900);
+        gTxt = cleanAnswer_((gg2 && gg2.text) || '');
+      }
+      if (!gTxt || gTxt.length < 25) {
+        // نصايح/رأي: رد مفيد جاهز بدل «مش متأكد».
+        if (/(تنصحني|رايك|رأيك|بتفكر|ازاي اذاكر|ازاى اذاكر|ابدأ منين|ابدا منين)/.test(normalise_(q))) {
+          gTxt = 'مش هقدر أديك رأي جاهز من غير ما أعرف وضعك، بس دي أكتر حاجة بتفرق:\n' +
+            '1) حدد اللي ناقصك بالظبط (فهم ولا حفظ ولا وقت).\n' +
+            '2) ذاكر بالمحاضرة مش بالكتاب كله: كل محاضرة = صفح من الكتاب، واقفل كل صفحة بسؤالين.\n' +
+            '3) راجع قبل الامتحان بيومين بس، وراجع الأسئلة اللي غلطت فيها مش اللي عارفها.\n' +
+            'قوللي إنت في أنهي مادة وكام يوم فاضلك، وأنا أعملك خطة بالأرقام.';
+        }
+      }
+      return json_({ ok: true, answer: gTxt || 'مش متأكد من الإجابة دي دلوقتي — جرّب تسألني بطريقة تانية.', provider: gg.provider || '', sources: web.map(function (w) { return { book: w.title, page: null, url: w.url, kind: 'web' }; }), grounded: false });
     }
 
     // 3) retrieval from the prepared index (server-side, so cancelled text is absent)
