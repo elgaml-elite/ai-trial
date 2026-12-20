@@ -415,7 +415,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v20:' + hash_(normQ_(q));
+    var ck = 'v21:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -1092,6 +1092,23 @@ function retrieve_(q, k) {
     if (m.kind === 'exam') sc *= (/امتحان|اسئل|سوال/.test(nq) ? 1.2 : 0.6);
     list.push({ score: sc, b: c.b, i: Number(ci), subject: m.subject, subj: (subjectOfBook_(m.subject || '') || subjectOfBook_(m.book || '')), book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t, distinctHit: true });
   });
+
+  // الفصل اللي اسمه «أركان الجريمة» بنفسه: لو مش في المرشحين، بندوّر عليه بالنص في الفهرس.
+  var arm2 = nq.match(/(?:اركان|عناصر)\s+(\S+)/);
+  if (arm2) {
+    var at2 = arm2[1], have2 = {}, top2 = 0, added2 = 0;
+    list.forEach(function (x) { have2[x.i] = 1; if (x.score > top2) top2 = x.score; });
+    for (var fi = 0; fi < flat.length && added2 < 2; fi++) {
+      if (have2[fi]) continue;
+      var fc = flat[fi];
+      if (!fc || String(fc.t || '').length < 200) continue;
+      var ft = normalise_(fc.t || '');
+      if (ft.indexOf('اركان ' + at2) < 0 && ft.indexOf('اركان ال' + at2) < 0) continue;
+      var fm = bm[fc.b] || {};
+      list.push({ score: top2 + 1.5, b: fc.b, i: fi, subject: fm.subject, subj: (subjectOfBook_(fm.subject || '') || subjectOfBook_(fm.book || '')), book: fm.book, kind: fm.kind || 'book', heading: fc.h, p: fc.p, t: fc.t, distinctHit: true });
+      added2++;
+    }
+  }
 
   list.sort(function (a, b) { return b.score - a.score; });
   // سؤال مدني ميتجاوبش من كتاب دولي/إثبات: بنفلتر على مادة السؤال لما نعرفها.
