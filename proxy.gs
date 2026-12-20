@@ -974,7 +974,7 @@ function retrieve_(q, k) {
     for (var i = 0; i < syn.length; i++) { if ((post[syn[i]] || []).length) return; }
     unknown.push(t);
   });
-  if (unknown.length) { LAST_NEAR_ = []; return []; }
+  var forceMiss = unknown.length > 0;   // بنحسب أقرب العناوين برضه، بس مش بنجاوب
 
   var anchorSet = {};
   anchors.forEach(function (a) { anchorSet[a.t] = 1; });
@@ -1012,6 +1012,7 @@ function retrieve_(q, k) {
 
   list.sort(function (a, b) { return b.score - a.score; });
   LAST_NEAR_ = list.slice(0, 8);
+  if (forceMiss) return [];
 
   var out = [], per = {}, topBook = list.length ? (list[0].book || '?') : '?';
   for (var i = 0; i < list.length && out.length < k; i++) {
