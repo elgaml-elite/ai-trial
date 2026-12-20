@@ -1669,6 +1669,8 @@ function parseChoices_(raw) {
   } catch (e) { return ''; }
 }
 
+function UrlScript_fetchAll_(jobs) { return UrlFetchApp.fetchAll(jobs); }
+
 function callModels_(prompt, want, maxTok) {
   var mt = Number(maxTok) || 1400;
   var props = PropertiesService.getScriptProperties();
@@ -1716,30 +1718,37 @@ function callModels_(prompt, want, maxTok) {
   }
 
   // كل المزوّدين بيترموا مرة واحدة بالتوازي؛ أول رد سليم في ترتيب الأولوية هو اللي بيرجع.
+  // لو كلهم ردوا 429 (حد بالدقيقة) بنستنى شوية ونجرب محاولة تانية واحدة قبل ما ننزل لـHF/Gemini.
   if (jobs.length) {
     if (elapsed_() > 38000) return { text: '', error: 'deadline', provider: '' };
-    try {
-      var rs = UrlFetchApp.fetchAll(jobs);
-      for (var ri = 0; ri < rs.length; ri++) {
-        var rr = rs[ri];
-        if (rr.getResponseCode() !== 200) { errs.push(names[ri] + ' HTTP ' + rr.getResponseCode()); continue; }
-        var txt;
-        if (names[ri] === 'cloudflare') {
-          try {
-            var cfo = JSON.parse(rr.getContentText());
-            var cr = cfo && cfo.result;
-            txt = (cr && (cr.response || cr.text)) || (cr && cr.choices && cr.choices[0] && cr.choices[0].message && cr.choices[0].message.content) || '';
-          } catch (cfe) { txt = ''; }
-          if (!txt) { errs.push('cloudflare empty'); continue; }
-          provBump_('cloudflare');
-          return { text: txt, error: '', provider: 'cloudflare' };
+    for (var att = 0; att < 2; att++) {
+      if (att) Utilities.sleep(1600);
+      var before = errs.length;
+      try {
+        var rs = UrlScript_fetchAll_(jobs);
+        for (var ri = 0; ri < rs.length; ri++) {
+          var rr = rs[ri];
+          if (rr.getResponseCode() !== 200) { errs.push(names[ri] + ' HTTP ' + rr.getResponseCode()); continue; }
+          var txt;
+          if (names[ri] === 'cloudflare') {
+            try {
+              var cfo = JSON.parse(rr.getContentText());
+              var cr = cfo && cfo.result;
+              txt = (cr && (cr.response || cr.text)) || (cr && cr.choices && cr.choices[0] && cr.choices[0].message && cr.choices[0].message.content) || '';
+            } catch (cfe) { txt = ''; }
+            if (!txt) { errs.push('cloudflare empty'); continue; }
+            provBump_('cloudflare');
+            return { text: txt, error: '', provider: 'cloudflare' };
+          }
+          txt = parseChoices_(rr.getContentText());
+          if (!txt) { errs.push(names[ri] + ' empty'); continue; }
+          provBump_(names[ri]);
+          return { text: txt, error: '', provider: names[ri] };
         }
-        txt = parseChoices_(rr.getContentText());
-        if (!txt) { errs.push(names[ri] + ' empty'); continue; }
-        provBump_(names[ri]);
-        return { text: txt, error: '', provider: names[ri] };
-      }
-    } catch (e) { errs.push('fetchAll ' + String(e).slice(0, 60)); }
+      } catch (e) { errs.push('fetchAll ' + String(e).slice(0, 60)); }
+      var newErrs = errs.slice(before).join(' ');
+      if (newErrs.indexOf('429') < 0) break;   // مش كله 429 → مفيش فايدة من إعادة المحاولة
+    }
   }
 
   // Hugging Face (OpenAI-compatible router): المزوّد الأساسي لو HF_TOKEN متسجّل.
