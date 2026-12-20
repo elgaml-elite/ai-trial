@@ -1005,6 +1005,8 @@ function retrieve_(q, k) {
   anchors.forEach(function (a) { (post[a.t] || []).forEach(function (ci) { cand[ci] = 1; }); });
 
   var bigrams = queryBigrams_(q), nq = normalise_(q), list = [];
+  var xterms = expandTerms_(q);
+  xterms.forEach(function (t) { (post[t] || []).forEach(function (ci) { cand[ci] = 1; }); });
   Object.keys(cand).forEach(function (ci) {
     var c = flat[Number(ci)];
     if (!c) return;
@@ -1023,6 +1025,11 @@ function retrieve_(q, k) {
       if (tokenCount_(nt, t)) sc += 0.25 * Number(idf[t] || 0);
     });
     bigrams.forEach(function (bg) { if (nt.indexOf(bg) > -1) sc += 1.2; });
+    if (xterms.length) {
+      var xh = 0;
+      xterms.forEach(function (t) { if (tokenCount_(nt, t)) xh++; });
+      if (xh >= 2) sc += 0.9 * xh;          // الصيغة الامتحانية اتفكّت لعناصرها
+    }
     var L = String(c.t || '').length;
     if (L < 300) sc *= 0.35;                 // صفحة عنوان أو فهرس مش إجابة
     else if (L > 1400) sc /= Math.sqrt(1 + (L - 1400) / 1400);
@@ -1125,6 +1132,26 @@ function cleanAnswer_(t) {
     keep.push(ln);
   }
   return keep.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// الصيغ الامتحانية: «أركان الجريمة» مش كلمة واحدة في الكتب، فبنفكّها لعناصرها.
+var EXPAND_ = [
+  [/(اركان|عناصر)\s+(الجريمه|جريمه|الجنايه|جنايه)/, ['الركن', 'المادي', 'المعنوي', 'القانوني']],
+  [/(اركان|عناصر)\s+(العقد|عقد|البيع|الالتزام)/, ['الرضا', 'المحل', 'السبب', 'الاهليه']],
+  [/(اركان|عناصر)\s+(المسؤوليه|المسئوليه|التقصيريه)/, ['الخطا', 'الضرر', 'السببيه']],
+  [/(شروط صحة)\s+(العقد|عقد|البيع|النكاح|الاقرار|المعاينه|الخبره)/, ['شروط', 'صحه', 'انعقاد', 'الرضا']],
+  [/(اسباب)\s+(الغاء|البطلان|الفسخ)/, ['اسباب', 'عيب', 'الغاء', 'بطلان']],
+  [/(انقضاء|انتهاء)\s+/, ['انقضاء', 'زوال', 'انهاء']],
+  [/(اثار|نتائج)\s+/, ['اثار', 'نتائج', 'احكام']]
+];
+function expandTerms_(q) {
+  var n = normalise_(q), out = [];
+  for (var i = 0; i < EXPAND_.length; i++) {
+    if (EXPAND_[i][0].test(n)) {
+      EXPAND_[i][1].forEach(function (t) { if (out.indexOf(t) < 0) out.push(t); });
+    }
+  }
+  return out;
 }
 
 // رسالة «مش لاقي»: من غير أي مثال من الحياة، وبأقرب ٣ عناوين موجودة فعلاً في الكتب.
