@@ -1325,7 +1325,11 @@ function callModels_(prompt, want, maxTok) {
         if (rr.getResponseCode() !== 200) { errs.push(names[ri] + ' HTTP ' + rr.getResponseCode()); continue; }
         var txt;
         if (names[ri] === 'cloudflare') {
-          try { var cfo = JSON.parse(rr.getContentText()); txt = cfo && cfo.result && (cfo.result.response || cfo.result.text); } catch (cfe) { txt = ''; }
+          try {
+            var cfo = JSON.parse(rr.getContentText());
+            var cr = cfo && cfo.result;
+            txt = (cr && (cr.response || cr.text)) || (cr && cr.choices && cr.choices[0] && cr.choices[0].message && cr.choices[0].message.content) || '';
+          } catch (cfe) { txt = ''; }
           if (!txt) { errs.push('cloudflare empty'); continue; }
           provBump_('cloudflare');
           return { text: txt, error: '', provider: 'cloudflare' };
