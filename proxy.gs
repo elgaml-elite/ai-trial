@@ -453,7 +453,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v28:' + hash_(normQ_(q));
+    var ck = 'v29:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -598,7 +598,10 @@ function doPostInner(e) {
       var g2 = askGemini_(q, chunks, 'cloudflare', sumRng);
       var g2t = g2 && g2.text ? cleanAnswer_(g2.text) : '';
       if (g2t && stripSrc_(g2t).length >= 80) { gen = g2; answer = g2t; }
-      else { return json_({ ok: true, answer: missAnswer_(q, LAST_NEAR_), provider: 'miss', grounded: false, sources: [] }); }
+      else {
+        // المقاطع موجودة والمصدر جاهز، فالمشكلة في التوليد مش في الكتب: «جرّب تاني» مش «مش لاقي».
+        return json_({ ok: true, answer: 'حصلت مشكلة مؤقتة في تجهيز الإجابة — جرّب تسألني تاني بعد ثانية، وأنا هجيبها من نفس الصفحات (' + srcLine_(finalSrc).replace('المصدر: ', '') + ').', provider: 'retry', grounded: false, sources: finalSrc });
+      }
     }
     answer = attachSource_(answer, finalSrc);
     if (answer) { cache.put('lastq:' + studentId, q, 1800); memPut_(studentId, q, answer); }
