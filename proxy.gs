@@ -417,7 +417,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v23:' + hash_(normQ_(q));
+    var ck = 'v24:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -1211,7 +1211,7 @@ function cleanAnswer_(t) {
            .replace(/[^\u0621-\u064Aa-zA-Z0-9\s\u060C\u061B\u061F\u0660-\u0669.,:;!?()\[\]{}«»\-–—/•%+='"]/g, '')
            .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
            .replace(/\u2026/g, '...').replace(/[\u202F\u00A0]/g, ' ')
-           .replace(/([\u0621-\u064A])\s+[a-zA-Z]{1,10}(?:\s+[a-zA-Z]{1,10}){0,2}\s+([\u0621-\u064A])/g, '$1 $2')
+           .replace(/([\u0621-\u064A])\s+[a-zA-Z]{1,4}(?:\s+[a-zA-Z]{1,4}){0,1}\s+([\u0621-\u064A])/g, '$1 $2')
            .replace(/\s{2,}/g, ' ')
            .replace(/\s+$/, '');
     keep.push(ln);
