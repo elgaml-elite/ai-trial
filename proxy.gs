@@ -95,7 +95,7 @@ function classifyQ_(q) {
   if (!study && /(مين انت|انت مين|اسمك ايه|بتعمل ايه|انت بتحل ايه|عرفت نفسك)/.test(t)) return 'who';
   if (!study && /(رايك|بتفكر ايه|بتحب|مزاجك|نسولف|اتكلم معايا|كلامك|انت شاطر|برافو|حلو|جميل|مش فاهمك|ايه ده|ليه كده|معلش|مفيش مشكله|خلاص|لا شكرا|ايوة)/.test(t)) return 'chat';
   if (!study && /(ازاي اذاكر|ازاى اذاكر|فين الملخصات|فين المحاضرات|ازاي استخدم|ازاى استخدم|المنصه|الموقع ده|ابدأ منين|ابدا منين)/.test(t)) return 'platform';
-  if (!MATERIAL_.test(t)) return 'general';   // بره مواد الكلية: رد عادي زي أي شات بوت
+  if (!study && !MATERIAL_.test(t)) return 'general';   // بره مواد الكلية: رد عادي زي أي شات بوت
   return 'study';
 }
 
@@ -104,7 +104,7 @@ function busyMsg_() {
 }
 
 // أي كلمة من دول = سؤال عن مادة/كلية. غيابها معناه سؤال عام.
-var MATERIAL_ = /(قانون|قانوني|مدني|جنائي|جنح|جناي|عقوبات|عقوبه|عقوبة|جريمه|جريمة|عقد|عقود|التزام|محكمه|محكمة|قضاء|قاضي|دعوي|دعوى|اثبات|إثبات|مرافعات|تجاري|دستور|اداري|إداري|شريعه|شريعة|فقه|ميراث|وصيه|وصية|وقف|نقود|بنوك|اقتصاد|علاقات|سياسه|سياسة|اركان|أركان|شروط صحة|بطلان|فسخ|تعويض|مسؤوليه|مسؤولية|ملكيه|ملكية|حيازه|حيازة|رهن|كفاله|كفالة|وكاله|وكالة|نكاح|طلاق|نفقه|نفقة|حضانه|حضانة|حدود|قصاص|ديه|دية|محاضره|محاضرة|ملخص|ملخصات|امتحان|ماده|مادة|مواد|كليه|كلية|فرقه|فرقة|دكتور|كتاب|صفحه|صفحة|فهرس|مرشد)/;
+var MATERIAL_ = /(قانون|قانوني|مدني|جنائي|جنح|جناي|عقوبات|عقوبه|عقوبة|جريمه|جريمة|عقد|عقود|التزام|محكمه|محكمة|قضاء|قاضي|دعوي|دعوى|اثبات|إثبات|مرافعات|تجاري|دستور|اداري|إداري|شريعه|شريعة|فقه|ميراث|وصيه|وصية|وقف|نقود|بنوك|اقتصاد|علاقات|سياسه|سياسة|اركان|أركان|شروط صحة|بطلان|فسخ|تعويض|مسؤوليه|مسؤولية|ملكيه|ملكية|حيازه|حيازة|رهن|كفاله|كفالة|وكاله|وكالة|نكاح|طلاق|نفقه|نفقة|حضانه|حضانة|حدود|قصاص|ديه|دية|محاضره|محاضرة|ملخص|ملخصات|امتحان|ماده|مادة|مواد|كليه|كلية|فرقه|فرقة|دكتور|كتاب|صفحه|صفحة|فهرس|مرشد|معاينه|معاينة|خبره|خبرة|خبير|قرينه|قرينة|اقرار|إقرار|يمين|حلف|شاهد|شهود|حجه|حجة|بينه|بينة|دليل|ادل|أدلة|محضر|انتقال|طعن|الغاء|إلغاء|جزاء|قصد|خطا|خطأ|ضرر|اهليه|أهلية|نيابه|نيابة|متهم|مجني|جريمه|جناية|جنحة|عقوبه|عقوبة|التزامات|موجب|بطلان|انعدام|صوريه|صورية|رهن|حيازه|ملكيه|وصيه|ارث|ميراث|نفقه|حضانه|شيك|كمبياله|افلاس|إفلاس|شركه|شركة|تامين|تأمين|عمل|عامل|اجاره|إجارة|ايجار|إيجار|قرض|وديعه|وديعة|وكاله|كفاله|صلح|تحكيم|اثبات|إثبات)/;
 
 // مواضيع متابعة جاهزة (بتتحدث من البوابات الرسمية).
 function topicAnswer_(q) {
@@ -424,7 +424,8 @@ function doPostInner(e) {
     askGemini_._mem = memBlock_(studentId);
     if (kind === 'define') {
       var term = termOf_(q) || q;
-      var dch = retrieveSemantic_(term, 6) || retrieve_(term, 10);
+      var dch = retrieve_(term, 10);
+      if (!dch.length) dch = retrieveSemantic_(term, 6) || [];
       if (dch && dch.length) dch = proximityBoost_(dch, term);
       if (!dch || !dch.length) {
         var np = 'إنت «الجمل». الطالب بيسأل عن معنى مصطلح مش موجود في كتب ومحاضرات المنصة: «' + term + '». ' +
@@ -452,17 +453,21 @@ function doPostInner(e) {
     //    لو الطالب طلب تلخيص «من صفحة كذا لصفحة كذا» بنجيب الصفحات نفسها مش أفضل المقاطع.
     var sumRng = summaryRange_(q);
     var chunks = sumRng ? rangeChunks_(sumRng, q) : [];
-    if (!chunks.length) chunks = retrieveSemantic_(q, 6) || retrieve_(q, 12);
+    if (!chunks.length) chunks = retrieve_(q, 12);
+    if (!chunks.length) {
+      var semCh = retrieveSemantic_(q, 6) || [];
+      var aw = queryWords_(q);
+      chunks = semCh.filter(function (c) {
+        var nt = normalise_(c.t || '') + ' ' + normalise_(c.heading || '');
+        return aw.some(function (t) { return nt.indexOf(t) > -1; });
+      });
+    }
     // ترتيب بالقرب: المقطع اللي فيه «أركان» جنب «البيع» أولى من مقطع فيه الكلمتين في صفحتين مختلفين.
     if (chunks.length) chunks = proximityBoost_(chunks, q);
     // لو المقطع جزء من موضوع، نوسّع للموضوع كله (نفس الكتاب + الصفحات اللي حواليه) بدل ما نجاوب من نص مبتور.
     if (chunks.length && !sumRng) chunks = expandChunks_(chunks, 6);
     if (!chunks.length) {
-      var missPrompt = 'إنت «الجمل»، مساعد طلبة كلية الحقوق. البحث في الكتب مالقاش حاجة عن الرسالة دي. ' +
-        'لو الرسالة كلام عادي رد عليها طبيعي وبالعامية من غير ما تقول «مش لاقي». ' +
-        'ولو هي سؤال دراسي، قول إنك مش لاقي ده بالظبط في الكتب بس أقدر تساعد لو وضّح اسم المادة أو الجزئية.\n\nرسالة الطالب: ' + q;
-      var missGen = callModels_(missPrompt, want, 300);
-      return json_({ ok: true, answer: (missGen.text || 'مش لاقي ده بالظبط في الكتب، بس أقدر أساعدك: قوللي اسم المادة أو الجزئية وأنا أدور تاني.'), provider: missGen.provider || '', grounded: false, sources: [] });
+      return json_({ ok: true, answer: missAnswer_(q, LAST_NEAR_), provider: 'miss', grounded: false, sources: [] });
     }
 
     // 4) one model call, grounded strictly
@@ -833,7 +838,7 @@ function rangeChunks_(rng, q) {
     var c = flat[j];
     if (c.b !== bi || c.p < rng.from || c.p > rng.to) continue;
     var m = bm[c.b] || {};
-    out.push({ score: 1, b: c.b, i: j, subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t });
+    out.push({ score: 10, b: c.b, i: j, subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t });
   }
   out.sort(function (x, y) { return x.p - y.p; });
   if (out.length > 40) {
@@ -851,6 +856,7 @@ function sourcesOf_(chunks) {
     if (out.length >= 2) return;
     var pg = (c && c.p != null && c.p !== '') ? c.p : ((c && c.page != null && c.page !== '') ? c.page : null);
     if (pg == null) return;
+    if (c.score != null && Number(c.score) < MIN_TOP_ * 0.4) return;   // سياق بس، مش مصدر
     var key = String(c.book) + '|' + String(pg);
     if (seen[key]) return;
     seen[key] = 1;
@@ -890,6 +896,22 @@ function expandChunks_(chunks, maxN) {
   return chunks.concat(extra).sort(function (a, b) { return (b.score || 0) - (a.score || 0); });
 }
 
+// أقل سكور مقبول: تحته مفيش إجابة موثوقة، وبنقول «مش لاقي» + أقرب ٣ عناوين.
+var MIN_TOP_ = 4.0;
+var LAST_NEAR_ = [];
+
+// كلمات سؤال الطالب نفسها (من غير مرادفات) — دي اللي بنختار منها الكلمة المميزة.
+function queryWords_(q) {
+  var out = [], set = {};
+  normalise_(q).split(/\s+/).forEach(function (w) {
+    if (w.length < 3 || STOP_.indexOf(w) > -1) return;
+    [w, canonWord_(w)].forEach(function (t) {
+      if (t && t.length >= 3 && !set[t]) { set[t] = 1; out.push(t); }
+    });
+  });
+  return out;
+}
+
 function retrieve_(q, k) {
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('INDEX_FILE_ID');
@@ -900,95 +922,123 @@ function retrieve_(q, k) {
   var index = IDX_.d;
   var terms = queryTerms_(q);
   if (!terms.length) return [];
-  var scored = {}, matched = {}, bsc = {}, list = [];
   var bm = index.booksMeta || [];
 
-  if (index.flat && index.post) {
-    var post = index.post, idf = index.idf || {}, flat = index.flat;
-    var N = flat.length || 1;
-    var distinct = [], dmat = {};
-    terms.forEach(function (t) {
-      var dfN = (post[t] || []).length / N;
-      var generic = dfN > 0.08;              // «عقد/قانون/المادة» بتتكرر في أكتر من 8% من الصفحات
-      var w = Number(idf[t] || 0) * (generic ? 0.3 : 1);
-      if (!generic) distinct.push(t);
-      (post[t] || []).forEach(function (ci) {
-        scored[ci] = (scored[ci] || 0) + w;
-        matched[ci] = (matched[ci] || 0) + 1;
-        if (!generic) dmat[ci] = 1;
-      });
-    });
-    queryBigrams_(q).forEach(function (t) {
-      var w = Number(idf[t] || 0);
-      (post[t] || []).forEach(function (ci) { bsc[ci] = (bsc[ci] || 0) + w; });
-    });
-    var syn = [];
-    terms.forEach(function (t) { (SYN_[t] || []).forEach(function (x) { if (terms.indexOf(x) < 0 && syn.indexOf(x) < 0) syn.push(x); }); });
-    syn.forEach(function (t) { var w = 0.6 * Number(idf[t] || 0); (post[t] || []).forEach(function (ci) { scored[ci] = (scored[ci] || 0) + w; }); });
-    var nq = normalise_(q);
-    Object.keys(scored).forEach(function (ci) {
-      var c = flat[Number(ci)];
-      if (!c) return;
-      var m = bm[c.b] || {};
-      var sc = scored[ci] * (0.45 + 0.55 * ((matched[ci] || 0) / terms.length)) + 3.0 * (bsc[ci] || 0);
-      // الكلمة المميزة (زي «بيع») لو غايبة من الصفحة، الصفحة دي مش إجابة — حتى لو فيها كل الكلمات العامة.
-      if (distinct.length && !dmat[ci]) sc *= 0.08;
-      if (nq && normalise_(c.h + ' ' + c.t).indexOf(nq) > -1) sc += 2;
-      if (m.kind === 'summary') sc += 0.1; else if (m.kind === 'lecture') sc += 0.05;
-      // أوراق الامتحانات: تخفيض في أسئلة الشرح، ورفع لما الطالب يسأل عن امتحان/أسئلة.
-      if (m.kind === 'exam') sc *= (/امتحان|اسئل|سوال/.test(nq) ? 1.3 : 0.7);
-      if ((bsc[ci] || 0) > 0) sc += 2.5;
-      var dots = (c.t.match(/\.{3,}|\u2026/g) || []).length;
-      var nums = (c.t.match(/\d+/g) || []).length;
-      if (dots >= 4 || nums >= 18) sc *= 0.35;
-      // الصفحات الطويلة بتجمع كلمات أكتر، فبنقسّم على الطول عشان المقاطع المركّزة تطلع فوق.
-      sc = sc / Math.sqrt(1 + c.t.length / 700);
-      list.push({ score: sc, b: c.b, i: Number(ci), subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t, distinctHit: (!distinct.length || !!dmat[ci]) });
-    });
-  } else {
+  if (!index.flat || !index.post) {
+    var list0 = [];
     (index.books || []).forEach(function (b) {
       (b.sections || []).forEach(function (sec) {
         (sec.passages || []).forEach(function (ps) {
           var hay = normalise_(sec.heading + ' ' + ps.t), sc = 0;
           terms.forEach(function (t) { if (hay.indexOf(t) > -1) sc++; });
-          if (sc) list.push({ score: sc, b: -1, i: -1, subject: b.subject, book: b.book, kind: b.kind || 'book', heading: sec.heading, p: ps.p, t: ps.t });
+          if (sc) list0.push({ score: sc * 5, b: -1, i: -1, subject: b.subject, book: b.book, kind: b.kind || 'book', heading: sec.heading, p: ps.p, t: ps.t });
         });
       });
     });
+    list0.sort(function (a, b) { return b.score - a.score; });
+    LAST_NEAR_ = list0.slice(0, 6);
+    return list0.slice(0, k);
   }
-  list.sort(function (a, b) { return b.score - a.score; });
-  var bgs2 = queryBigrams_(q);
-  var top = list.slice(0, 1500);
-  top.forEach(function (x) {
-    var nt = normalise_(x.t).split(/\s+/).map(canonWord_).join(' ');
-    var hits = 0;
-    bgs2.forEach(function (bg) { if (nt.indexOf(bg) > -1) hits++; });
-    if (hits) x.score += 9 * hits * ((x.distinctHit === false) ? 0.15 : 1);
+
+  var post = index.post, idf = index.idf || {}, flat = index.flat, N = flat.length || 1;
+
+  // الكلمة اللي السؤال متوقف عليها: أندر كلمة في سؤال الطالب نفسه (مش المرادفات).
+  // مقطع من غير الكلمة دي مش إجابة، مهما كان فيه كلمات عامة زي «شروط» و«صحة».
+  var qw = queryWords_(q), anchors = [];
+  qw.forEach(function (t) {
+    var df = (post[t] || []).length;
+    if (df > 0 && df <= Math.max(6, N * 0.02)) anchors.push({ t: t, df: df, idf: Number(idf[t] || 1) });
   });
-  top.sort(function (a, b) { return b.score - a.score; });
-  list = top.concat(list.slice(1500));
+  anchors.sort(function (a, b) { return b.idf - a.idf; });
+  if (!anchors.length) {
+    qw.forEach(function (t) {
+      var df = (post[t] || []).length;
+      if (df > 0) anchors.push({ t: t, df: df, idf: Number(idf[t] || 1) });
+    });
+    anchors.sort(function (a, b) { return b.idf - a.idf; });
+    anchors = anchors.slice(0, 2);
+  }
+  if (!anchors.length) { LAST_NEAR_ = []; return []; }
+
+  var anchorSet = {};
+  anchors.forEach(function (a) { anchorSet[a.t] = 1; });
+  var cand = {};
+  anchors.forEach(function (a) { (post[a.t] || []).forEach(function (ci) { cand[ci] = 1; }); });
+
+  var bigrams = queryBigrams_(q), nq = normalise_(q), list = [];
+  Object.keys(cand).forEach(function (ci) {
+    var c = flat[Number(ci)];
+    if (!c) return;
+    var m = bm[c.b] || {};
+    var nt = normalise_(c.t || ''), nh = normalise_(c.h || '');
+    var sc = 0, hits = 0;
+    anchors.forEach(function (a) {
+      var h = tokenCount_(nt, a.t);
+      if (h) { hits++; sc += a.idf * (1 + 0.4 * Math.min(h, 4)); }
+      if (nh.indexOf(a.t) > -1) sc += 0.6 * a.idf;   // الكلمة في العنوان = وزن أعلى
+    });
+    if (!hits) return;
+    terms.forEach(function (t) {
+      if (anchorSet[t]) return;
+      if (tokenCount_(nt, t)) sc += 0.25 * Number(idf[t] || 0);
+    });
+    bigrams.forEach(function (bg) { if (nt.indexOf(bg) > -1) sc += 1.2; });
+    var L = String(c.t || '').length;
+    if (L < 200) sc *= 0.55;                 // صفحة عنوان أو فهرس مش إجابة
+    else if (L > 1400) sc /= Math.sqrt(1 + (L - 1400) / 1400);
+    var dots = (c.t.match(/\.{3,}|\u2026/g) || []).length;
+    var nums = (c.t.match(/\d+/g) || []).length;
+    if (dots >= 4 || nums >= 18) sc *= 0.5;
+    if (m.kind === 'exam') sc *= (/امتحان|اسئل|سوال/.test(nq) ? 1.2 : 0.6);
+    list.push({ score: sc, b: c.b, i: Number(ci), subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t, distinctHit: true });
+  });
+
+  list.sort(function (a, b) { return b.score - a.score; });
+  LAST_NEAR_ = list.slice(0, 8);
+
   var out = [], per = {};
   for (var i = 0; i < list.length && out.length < k; i++) {
+    if ((list[i].score || 0) < MIN_TOP_) break;
     var bk = list[i].book || '?';
     if ((per[bk] || 0) >= 2) continue;
     per[bk] = (per[bk] || 0) + 1;
     out.push(list[i]);
   }
-  // الصفحة اللي بعد أهم مقطع بتكمّل الشرح، فبنضيفها للسياق.
-  if (index.flat && out.length) {
+  if (!out.length || (out[0].score || 0) < MIN_TOP_) return [];
+
+  // الصفحة اللي بعد أهم مقطع بتكمّل الشرح، فبنضيفها للسياق (مش للمصادر).
+  if (out.length) {
     var have = {};
     out.forEach(function (x) { have[x.i] = 1; });
     var extra = [];
     for (var j = 0; j < Math.min(2, out.length); j++) {
-      var ni = out[j].i + 1, nx = index.flat[ni];
+      var ni = out[j].i + 1, nx = flat[ni];
       if (nx && !have[ni] && nx.b === out[j].b) { have[ni] = 1; extra.push(nx); }
     }
     extra.forEach(function (c) {
-      var m = bm[c.b] || {};
-      out.push({ score: 0, subject: m.subject, book: m.book, kind: m.kind || 'book', heading: c.h, p: c.p, t: c.t });
+      var m2 = bm[c.b] || {};
+      out.push({ score: 0, subject: m2.subject, book: m2.book, kind: m2.kind || 'book', heading: c.h, p: c.p, t: c.t });
     });
   }
   return out;
+}
+
+// رسالة «مش لاقي»: من غير أي مثال من الحياة، وبأقرب ٣ عناوين موجودة فعلاً في الكتب.
+function missAnswer_(q, near) {
+  var lines = ['مش لاقي ده في الكتب ولا المحاضرات اللي على المنصة.'];
+  var seen = {}, picked = [];
+  (near || []).forEach(function (c) {
+    if (picked.length >= 3) return;
+    var h = String(c.heading || '').replace(/[—–-]\s*ص\s*[0-9٠-٩]+\s*$/, '').trim();
+    if (!h) return;
+    var k = String(c.book) + '|' + h;
+    if (seen[k]) return;
+    seen[k] = 1;
+    picked.push('• ' + c.book + ' — ' + h + (c.p != null ? ' — ص ' + c.p : ''));
+  });
+  if (picked.length) lines.push('أقرب حاجة موجودة عنده:\n' + picked.join('\n'));
+  lines.push('لو تقصد واحدة من دول اكتب اسمها وأنا أشرحها، أو ابعتلي اسم المادة أو رقم الصفحة.');
+  return lines.join('\n');
 }
 
 function normalise_(t) {
@@ -1168,8 +1218,8 @@ function proximityBoost_(chunks, q) {
       });
     });
     c._prox = best;
-    if (best < 120) c.score = (c.score || 0) + 10;
-    else if (best < 300) c.score = (c.score || 0) + 4;
+    if (best < 120) c.score = (c.score || 0) * 1.15 + 1.5;
+    else if (best < 300) c.score = (c.score || 0) + 0.5;
   });
   chunks.sort(function (a, b) { return (b.score || 0) - (a.score || 0); });
   return chunks;
