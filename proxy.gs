@@ -1063,13 +1063,6 @@ function fetchMulti_(prompts) {
   var out = prompts.map(function () { return ''; });
   var fmKey = props.getProperty('FREEMODEL_KEY');
   var gqKey = props.getProperty('GROQ_KEY');
-  var cfKey = props.getProperty('CF_TOKEN');
-  var cfAcc = props.getProperty('CF_ACCOUNT');
-  if (cfKey && cfAcc && (want === '' || want === 'cloudflare')) {
-    add('cloudflare', 'https://api.cloudflare.com/client/v4/accounts/' + cfAcc + '/ai/run/' + (props.getProperty('CF_MODEL') || '@cf/meta/llama-3.1-8b-instruct'),
-      { Authorization: 'Bearer ' + cfKey },
-      JSON.stringify({ messages: msg, max_tokens: mt }));
-  }
   var orKey = props.getProperty('OPENROUTER_KEY');
   var fmModel = props.getProperty('FREEMODEL_MODEL') || 'deepseek-v4.1-flash-1017';
   var gqModel = props.getProperty('GROQ_MODEL') || 'llama-3.3-70b-versatile';
@@ -1307,6 +1300,13 @@ function callModels_(prompt, want, maxTok) {
   if (cbKey && (want === '' || want === 'cerebras')) {
     add('cerebras', 'https://api.cerebras.ai/v1/chat/completions', { Authorization: 'Bearer ' + cbKey },
       JSON.stringify({ model: props.getProperty('CEREBRAS_MODEL') || 'llama-3.3-70b', messages: msg, temperature: 0.3, max_tokens: mt }));
+  }
+  var cfKey = props.getProperty('CF_TOKEN');
+  var cfAcc = props.getProperty('CF_ACCOUNT');
+  if (cfKey && cfAcc && (want === '' || want === 'cloudflare')) {
+    add('cloudflare', 'https://api.cloudflare.com/client/v4/accounts/' + cfAcc + '/ai/run/' + (props.getProperty('CF_MODEL') || '@cf/meta/llama-3.1-8b-instruct'),
+      { Authorization: 'Bearer ' + cfKey },
+      JSON.stringify({ messages: msg, max_tokens: mt }));
   }
   var orKey = props.getProperty('OPENROUTER_KEY');
   if (orKey && (want === '' || want === 'openrouter')) {
