@@ -43,7 +43,7 @@ function provBump_(name) {
   pr.setProperty(k, String(Number(pr.getProperty(k) || 0) + 1));
 }
 function provCap_(name) {
-  var def = { groq: 150, openrouter: 45, freemodel: 40, github: 140, cerebras: 350 };
+  var def = { groq: 150, openrouter: 45, freemodel: 40, github: 140, cerebras: 350, cloudflare: 200 };
   var v = PropertiesService.getScriptProperties().getProperty('CAP_' + String(name).toUpperCase());
   return Number(v || def[name] || 0);
 }
@@ -203,6 +203,16 @@ function doPost(e) {
     var b = {};
     try { b = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (pe) { b = {}; }
     if (String(b.action) === 'ping') return json_({ ok: true, pong: true, ms: elapsed_() });
+    if (String(b.action) === 'probeCF') {
+      var pr = PropertiesService.getScriptProperties();
+      var t0 = Date.now();
+      try {
+        var rr2 = UrlFetchApp.fetch('https://api.cloudflare.com/client/v4/accounts/' + pr.getProperty('CF_ACCOUNT') + '/ai/run/' + (pr.getProperty('CF_MODEL') || '@cf/meta/llama-3.1-8b-instruct'),
+          { method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + pr.getProperty('CF_TOKEN') }, muteHttpExceptions: true,
+            payload: JSON.stringify({ messages: [{ role: 'user', content: 'قول تمام في كلمة واحدة' }], max_tokens: 30 }) });
+        return json_({ ok: true, status: rr2.getResponseCode(), ms: Date.now() - t0, body: String(rr2.getContentText()).slice(0, 300) });
+      } catch (pe2) { return json_({ ok: false, error: String(pe2).slice(0, 200), ms: Date.now() - t0 }); }
+    }
     return doPostInner(e);
   } catch (err) {
     return json_({ ok: false, error: 'server', message: String((err && err.message) || err).slice(0, 200) });
@@ -1053,6 +1063,13 @@ function fetchMulti_(prompts) {
   var out = prompts.map(function () { return ''; });
   var fmKey = props.getProperty('FREEMODEL_KEY');
   var gqKey = props.getProperty('GROQ_KEY');
+  var cfKey = props.getProperty('CF_TOKEN');
+  var cfAcc = props.getProperty('CF_ACCOUNT');
+  if (cfKey && cfAcc && (want === '' || want === 'cloudflare')) {
+    add('cloudflare', 'https://api.cloudflare.com/client/v4/accounts/' + cfAcc + '/ai/run/' + (props.getProperty('CF_MODEL') || '@cf/meta/llama-3.1-8b-instruct'),
+      { Authorization: 'Bearer ' + cfKey },
+      JSON.stringify({ messages: msg, max_tokens: mt }));
+  }
   var orKey = props.getProperty('OPENROUTER_KEY');
   var fmModel = props.getProperty('FREEMODEL_MODEL') || 'deepseek-v4.1-flash-1017';
   var gqModel = props.getProperty('GROQ_MODEL') || 'llama-3.3-70b-versatile';
@@ -1306,7 +1323,14 @@ function callModels_(prompt, want, maxTok) {
       for (var ri = 0; ri < rs.length; ri++) {
         var rr = rs[ri];
         if (rr.getResponseCode() !== 200) { errs.push(names[ri] + ' HTTP ' + rr.getResponseCode()); continue; }
-        var txt = parseChoices_(rr.getContentText());
+        var txt;
+        if (names[ri] === 'cloudflare') {
+          try { var cfo = JSON.parse(rr.getContentText()); txt = cfo && cfo.result && (cfo.result.response || cfo.result.text); } catch (cfe) { txt = ''; }
+          if (!txt) { errs.push('cloudflare empty'); continue; }
+          provBump_('cloudflare');
+          return { text: txt, error: '', provider: 'cloudflare' };
+        }
+        txt = parseChoices_(rr.getContentText());
         if (!txt) { errs.push(names[ri] + ' empty'); continue; }
         provBump_(names[ri]);
         return { text: txt, error: '', provider: names[ri] };
