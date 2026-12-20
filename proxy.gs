@@ -415,7 +415,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v21:' + hash_(normQ_(q));
+    var ck = 'v22:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -906,7 +906,10 @@ function stripSrc_(t) {
   String(t || '').split('\n').forEach(function (ln) {
     var l = String(ln).trim();
     if (!l) { out.push(''); return; }
-    if (/^\[?\s*المصادر?\s*:/.test(l)) return;
+    if (/^[•\-\*\s]*\[?\s*(?:المصدر|المصادر|المرجع)\s*:/.test(l)) return;
+    var cut = l.search(/(?:^|\s)(?:المصدر|المصادر)\s*:/);
+    if (cut > 0) l = l.slice(0, cut).replace(/[\s؛,]+$/, '').trim();
+    if (!l) return;
     l = l.replace(/\(\s*المصدر\s*:[^)]{0,180}\)/g, '')
          .replace(/\[\s*[^\]]{0,180}—\s*ص\s*[0-9٠-٩]+[^\]]{0,40}\]/g, '')
          .replace(/\s{2,}/g, ' ').trim();
