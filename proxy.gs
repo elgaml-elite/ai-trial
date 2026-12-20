@@ -362,7 +362,7 @@ function doPostInner(e) {
     if (tAns) return json_({ ok: true, answer: tAns, provider: 'topic', sources: [] });
     // provider: '' = auto (freemodel+groq بالتوازي) | 'groq' | 'freemodel' — بيستخدمه العميل في سباق الـ10 ثواني.
     var want = String(body.provider || '').toLowerCase();
-    if (want !== 'groq' && want !== 'freemodel' && want !== 'openrouter') want = '';
+    if (want !== 'groq' && want !== 'freemodel' && want !== 'openrouter' && want !== 'cloudflare') want = '';
 
     var sidKey = 'rl:sid:' + studentId + ':' + Math.floor(Date.now() / 60000);
     if (!body.fb) {
