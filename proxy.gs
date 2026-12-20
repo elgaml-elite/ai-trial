@@ -1314,7 +1314,7 @@ function callModels_(prompt, want, maxTok) {
       JSON.stringify({ messages: msg, max_tokens: mt }));
   }
   var orKey = props.getProperty('OPENROUTER_KEY');
-  if (orKey && (want === '' || want === 'openrouter')) {
+  if (orKey && want === 'openrouter') {
     add('openrouter', 'https://openrouter.ai/api/v1/chat/completions',
       { Authorization: 'Bearer ' + orKey, 'HTTP-Referer': 'https://elgaml-elite.github.io', 'X-Title': 'Algaml' },
       JSON.stringify({ model: props.getProperty('OPENROUTER_MODEL') || 'nvidia/nemotron-3-ultra-550b-a55b:free', messages: msg, temperature: 0.3, max_tokens: mt }));
