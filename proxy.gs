@@ -1282,7 +1282,7 @@ function callModels_(prompt, want, maxTok) {
   }
   var msg = [{ role: 'user', content: prompt }];
   var fmKey = props.getProperty('FREEMODEL_KEY');
-  if (fmKey && (want === '' || want === 'freemodel')) {
+  if (fmKey && want === 'freemodel') {
     add('freemodel', 'https://freemodel.in/v1/chat/completions', { Authorization: 'Bearer ' + fmKey },
       JSON.stringify({ model: props.getProperty('FREEMODEL_MODEL') || 'deepseek-v4.1-flash-1017', messages: msg, temperature: 0.3, max_tokens: mt }));
   }
@@ -1292,12 +1292,12 @@ function callModels_(prompt, want, maxTok) {
       JSON.stringify({ model: props.getProperty('GROQ_MODEL') || 'openai/gpt-oss-120b', messages: msg, temperature: 0.3, max_tokens: mt }));
   }
   var ghKey = props.getProperty('GITHUB_TOKEN');
-  if (ghKey && (want === '' || want === 'github')) {
+  if (ghKey && want === 'github') {
     add('github', 'https://models.github.ai/inference/chat/completions', { Authorization: 'Bearer ' + ghKey, Accept: 'application/json' },
       JSON.stringify({ model: props.getProperty('GITHUB_MODEL') || 'openai/gpt-4o-mini', messages: msg, temperature: 0.3, max_tokens: mt }));
   }
   var cbKey = props.getProperty('CEREBRAS_KEY');
-  if (cbKey && (want === '' || want === 'cerebras')) {
+  if (cbKey && want === 'cerebras') {
     add('cerebras', 'https://api.cerebras.ai/v1/chat/completions', { Authorization: 'Bearer ' + cbKey },
       JSON.stringify({ model: props.getProperty('CEREBRAS_MODEL') || 'llama-3.3-70b', messages: msg, temperature: 0.3, max_tokens: mt }));
   }
