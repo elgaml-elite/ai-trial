@@ -415,7 +415,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v19:' + hash_(normQ_(q));
+    var ck = 'v20:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -544,6 +544,7 @@ function doPostInner(e) {
     if (!finalSrc.length) {
       return json_({ ok: true, answer: missAnswer_(q, LAST_NEAR_), provider: 'miss', grounded: false, sources: [] });
     }
+    answer = attachSource_(answer, finalSrc);
     if (answer) { cache.put('lastq:' + studentId, q, 1800); memPut_(studentId, q, answer); }
     // إجابة مقطوعة (مفيهاش سطر المصدر) مش تتخزن — كانت بتفضل ٦ ساعات ناقصة للكل.
     var looksWhole = !!(answer && /المصدر/.test(answer) && !isGeneric_(answer));
@@ -885,6 +886,40 @@ function rangeChunks_(rng, q) {
   return out;
 }
 
+// سطر المصدر النهائي بيتكتب هنا من المقاطع نفسها، مش من الموديل (الموديل كان بيألّف كتب وصفحات).
+function srcLine_(src) {
+  var seen = {}, parts = [];
+  (src || []).forEach(function (s) {
+    if (parts.length >= 2) return;
+    var b = String((s && s.book) || '').replace(/[—–-]\s*ص\s*[0-9٠-٩]+\s*$/, '').trim();
+    var pg = (s && s.p != null && s.p !== '') ? s.p : ((s && s.page != null && s.page !== '') ? s.page : null);
+    if (!b || pg == null) return;
+    var k = b + '|' + pg;
+    if (seen[k]) return;
+    seen[k] = 1;
+    parts.push(b + ' — ص ' + pg);
+  });
+  return parts.length ? ('المصدر: ' + parts.join('؛ ')) : '';
+}
+function stripSrc_(t) {
+  var out = [];
+  String(t || '').split('\n').forEach(function (ln) {
+    var l = String(ln).trim();
+    if (!l) { out.push(''); return; }
+    if (/^\[?\s*المصادر?\s*:/.test(l)) return;
+    l = l.replace(/\(\s*المصدر\s*:[^)]{0,180}\)/g, '')
+         .replace(/\[\s*[^\]]{0,180}—\s*ص\s*[0-9٠-٩]+[^\]]{0,40}\]/g, '')
+         .replace(/\s{2,}/g, ' ').trim();
+    if (l) out.push(l);
+  });
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function attachSource_(t, src) {
+  var body = stripSrc_(t), line = srcLine_(src);
+  if (!line) return body;
+  return body ? (body + '\n' + line) : line;
+}
+
 // سطر المصادر: صفحة رقمية دايمًا، من غير تكرار، ومفيش أي مقطع من غير صفحة (ممنوع «undefined»).
 function sourcesOf_(chunks) {
   var seen = {}, out = [];
@@ -1040,6 +1075,14 @@ function retrieve_(q, k) {
       // سؤال «أركان الجريمة» مش سؤال شروع: الصفحات اللي كلها شروع متطلعش فوق.
       if (xh >= 2 && /شروع/.test(nt) && !/شروع/.test(nq)) sc *= 0.55;
     }
+    // «أركان الجريمة» / «أركان العقد»: الفصل اللي بيتكلم عن الأركان نفسها أولى من فصل شروع أو مساهمة.
+    var arm = nq.match(/(?:اركان|عناصر)\s+(\S+)/);
+    if (arm) {
+      var at = arm[1];
+      if (nh.indexOf('اركان') > -1 && nh.indexOf(at) > -1) sc += 3.2;
+      else if (nt.indexOf('اركان ال' + at) > -1 || nt.indexOf('اركان ' + at) > -1) sc += 2.4;
+      else if (nh.indexOf('اركان') > -1) sc += 0.8;
+    }
     var L = String(c.t || '').length;
     if (L < 300) sc *= 0.35;                 // صفحة عنوان أو فهرس مش إجابة
     else if (L > 1400) sc /= Math.sqrt(1 + (L - 1400) / 1400);
@@ -1140,6 +1183,10 @@ function cleanAnswer_(t) {
            .replace(/^\s*[-*+]\s+/, '• ')
            // أي حرف مش عربي ولا لاتيني ولا رقم ولا ترقيم معروف بيتشال (كان بيطلع حروف صيني جوه الكلمة)
            .replace(/[^\u0621-\u064Aa-zA-Z0-9\s\u060C\u061B\u061F\u0660-\u0669.,:;!?()\[\]{}«»\-–—/•%+='"]/g, '')
+           .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
+           .replace(/\u2026/g, '...').replace(/[\u202F\u00A0]/g, ' ')
+           .replace(/([\u0621-\u064A])\s+[a-zA-Z]{1,10}(?:\s+[a-zA-Z]{1,10}){0,2}\s+([\u0621-\u064A])/g, '$1 $2')
+           .replace(/\s{2,}/g, ' ')
            .replace(/\s+$/, '');
     keep.push(ln);
   }
@@ -1170,7 +1217,7 @@ function expandTerms_(q) {
 function displayBook_(book, subject) {
   var b = String(book || '').replace(/\s+/g, ' ').trim();
   var sj = String(subject || '').replace(/\s+/g, ' ').trim();
-  if (!sj) return b;
+  if (!sj || /^(الكتب|كتب|book|books|ملازم|محاضرات)$/.test(sj)) return b;   // «الكتب» مش مادة
   if (subjectOfBook_(b)) return b;                       // الاسم نفسه فيه المادة
   if (normalise_(b).indexOf(normalise_(sj)) > -1) return b;
   return b + ' — ' + sj;
@@ -1397,7 +1444,7 @@ function headerOf_(c) {
   var h = String(c.heading || '').replace(/[—–-]\s*ص\s*[0-9٠-٩]+\s*$/, '').trim();
   if (h && h.indexOf(book) === 0) h = h.slice(book.length).replace(/^[\s—–-]+/, '').trim();
   var parts = [];
-  if (subj && normalise_(subj) !== normalise_(book) && book.indexOf(subj) === -1) parts.push(subj);
+  if (subj && !/^(الكتب|كتب|book|books|ملازم|محاضرات)$/.test(subj) && normalise_(subj) !== normalise_(book) && book.indexOf(subj) === -1) parts.push(subj);
   parts.push(book);
   if (h && normalise_(h) !== normalise_(book)) parts.push(h);
   return '[' + parts.join(' — ') + ' — ص ' + c.p + ']';
