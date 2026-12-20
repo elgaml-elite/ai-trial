@@ -417,7 +417,7 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v24:' + hash_(normQ_(q));
+    var ck = 'v25:' + hash_(normQ_(q));
     var hit = cache.get(ck);
     if (hit) {
       var hp = hit.split('\u0001');
@@ -463,7 +463,9 @@ function doPostInner(e) {
       var webTxt = web.length ? ('\n\nمعلومات من الويب (اذكرها لو مفيدة واذكر المصدر بالرابط):\n' + web.map(function (w) { return '- ' + w.title + ': ' + w.snippet + ' (' + w.url + ')'; }).join('\n')) : '';
       var gp = PERSONA_ + memBlock_(studentId) + 'بترد على أي سؤال عام (ديني، رياضي، ثقافي، تقني، أي حاجة) زي أي مساعد محترم. ' +
         'رد بالعامية المصرية، واضح ومباشر، ومتقولش أبدًا «مش لاقي في كتب المنصة» — دي للأسئلة الدراسية بس. ' +
-        'لو مش متأكد من معلومة حديثة قول إنك مش متأكد واقترح يتأكد من مصدر رسمي.' + webTxt + '\n\nسؤال الطالب: ' + q;
+        'لو مش متأكد من معلومة حديثة قول إنك مش متأكد واقترح يتأكد من مصدر رسمي. ' +
+        'أي سؤال عن أخبار أو أحداث جارية أو أسعار أو مواعيد أو مناصب: ممنوع تذكر أسماء أو تواريخ أو أرقام أو تفاصيل من معرفتك — قول في سطر واحد إنك مش متابع الأخبار اللحظية، ووجّهه للمصدر الرسمي (الموقع الرسمي أو البنك المركزي أو الجهة المعنية) وهو يتأكد بنفسه. ' +
+        'متكتبش روابط بصيغة ماركداون.' + webTxt + '\n\nسؤال الطالب: ' + q;
       var gg = callModels_(gp, want, 900);
       return json_({ ok: true, answer: cleanAnswer_(gg.text || 'مش متأكد من الإجابة دي دلوقتي — جرّب تسألني بطريقة تانية.'), provider: gg.provider || '', sources: web.map(function (w) { return { book: w.title, page: null, url: w.url, kind: 'web' }; }), grounded: false });
     }
