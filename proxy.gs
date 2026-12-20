@@ -381,7 +381,7 @@ function doPostInner(e) {
         'رد عليه طبيعي جدًا وبالعامية المصرية، ودود وقصير (سطر أو اتنين)، ومتقولش «مش لاقي» ولا تتكلم عن كتب. ' +
         'ولو حسيت إنه بيحاول يسأل سؤال دراسي بس مش واضح، اسأله يوضّح.\n\nرسالة الطالب: ' + q;
       var chatGen = callModels_(chatPrompt, want, 400);
-      return json_({ ok: true, answer: (chatGen.text || 'تحت أمرك، قوللي تحب نتكلم في إيه؟'), provider: chatGen.provider || '', sources: [] });
+      return json_({ ok: true, answer: cleanAnswer_(chatGen.text || 'تحت أمرك، قوللي تحب نتكلم في إيه؟'), provider: chatGen.provider || '', sources: [] });
     }
 
     var cache = CacheService.getScriptCache();
@@ -396,7 +396,7 @@ function doPostInner(e) {
           if (agen.text) {
             cache.put('lastq:' + studentId, lastq, 1800);
             memPut_(studentId, lastq, agen.text);
-            return json_({ ok: true, answer: agen.text, provider: agen.provider || '', sources: sourcesOf_(rch) });
+            return json_({ ok: true, answer: cleanAnswer_(agen.text), provider: agen.provider || '', sources: sourcesOf_(rch) });
           }
         }
       }
@@ -440,7 +440,7 @@ function doPostInner(e) {
         return json_({ ok: true, answer: (ng.text || 'المصطلح ده مش موجود في كتب المنصة، ومش متأكد من معناه دلوقتي.'), provider: ng.provider || '', grounded: false, sources: [] });
       }
       var dg = defineAnswer_(term, expandChunks_(dch.slice(0, 4), 8), want);
-      return json_({ ok: true, answer: (dg.text || 'مش لاقي تعريف واضح للمصطلح ده في النصوص المتاحة.'), provider: dg.provider || '', sources: sourcesOf_(dch) });
+      return json_({ ok: true, answer: cleanAnswer_(dg.text || 'مش لاقي تعريف واضح للمصطلح ده في النصوص المتاحة.'), provider: dg.provider || '', sources: sourcesOf_(dch) });
     }
 
     // 2c) سؤال عام بره مواد الكلية: رد زي أي شات بوت + بحث ويب لو متاح
@@ -451,7 +451,7 @@ function doPostInner(e) {
         'رد بالعامية المصرية، واضح ومباشر، ومتقولش أبدًا «مش لاقي في كتب المنصة» — دي للأسئلة الدراسية بس. ' +
         'لو مش متأكد من معلومة حديثة قول إنك مش متأكد واقترح يتأكد من مصدر رسمي.' + webTxt + '\n\nسؤال الطالب: ' + q;
       var gg = callModels_(gp, want, 900);
-      return json_({ ok: true, answer: (gg.text || 'مش متأكد من الإجابة دي دلوقتي — جرّب تسألني بطريقة تانية.'), provider: gg.provider || '', sources: web.map(function (w) { return { book: w.title, page: null, url: w.url, kind: 'web' }; }), grounded: false });
+      return json_({ ok: true, answer: cleanAnswer_(gg.text || 'مش متأكد من الإجابة دي دلوقتي — جرّب تسألني بطريقة تانية.'), provider: gg.provider || '', sources: web.map(function (w) { return { book: w.title, page: null, url: w.url, kind: 'web' }; }), grounded: false });
     }
 
     // 3) retrieval from the prepared index (server-side, so cancelled text is absent)
@@ -529,6 +529,12 @@ function doPostInner(e) {
       else {
         return json_({ ok: true, answer: 'مش لاقي الجزء ده بالظبط بالنص ده في الكتب، بس أقدر أساعدك لو وضّحت: تقصد أنهي نقطة بالتحديد في «' + q + '»؟ ولو تحب أدوّر باسم المادة أو رقم الصفحة.', provider: gen.provider || '', grounded: false, sources: sourcesOf_(chunks) });
       }
+    }
+    answer = cleanAnswer_(answer);
+    var finalSrc = sourcesOf_(chunks);
+    // مفيش مقطع مقتبس منه = مفيش سطر مصدر = الإجابة مش مسموحة.
+    if (!finalSrc.length) {
+      return json_({ ok: true, answer: missAnswer_(q, LAST_NEAR_), provider: 'miss', grounded: false, sources: [] });
     }
     if (answer) { cache.put('lastq:' + studentId, q, 1800); memPut_(studentId, q, answer); }
     // إجابة مقطوعة (مفيهاش سطر المصدر) مش تتخزن — كانت بتفضل ٦ ساعات ناقصة للكل.
@@ -1100,6 +1106,25 @@ function subjectOfQ_(q) {
 }
 function latinDigits_(t) {
   return String(t || '').replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); });
+}
+
+// إزالة أي ماركداون خام قبل ما النص يوصل للطالب (جداول، **، #، شرطات، باك تيك).
+function cleanAnswer_(t) {
+  var lines = String(t || '').replace(/\r/g, '').split('\n'), keep = [];
+  for (var i = 0; i < lines.length; i++) {
+    var ln = lines[i];
+    if (/^\s*\|?[\s:\-|]{3,}\|?\s*$/.test(ln)) continue;
+    if (ln.indexOf('|') > -1) {
+      ln = ln.replace(/\|/g, ' — ').replace(/\s+/g, ' ').trim();
+      if (!ln || /^[—\s]+$/.test(ln)) continue;
+    }
+    ln = ln.replace(/^\s*#{1,6}\s*/, '')
+           .replace(/\*\*|__|`/g, '')
+           .replace(/^\s*[-*+]\s+/, '• ')
+           .replace(/\s+$/, '');
+    keep.push(ln);
+  }
+  return keep.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // رسالة «مش لاقي»: من غير أي مثال من الحياة، وبأقرب ٣ عناوين موجودة فعلاً في الكتب.
