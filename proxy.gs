@@ -407,9 +407,14 @@ function doPostInner(e) {
     }
 
     // 1) cache: identical question anywhere on the platform is answered once
-    var ck = 'v18:' + hash_(normQ_(q));
+    var ck = 'v19:' + hash_(normQ_(q));
     var hit = cache.get(ck);
-    if (hit) return json_({ ok: true, answer: hit, cached: true });
+    if (hit) {
+      var hp = hit.split('\u0001');
+      var hs = null;
+      try { hs = JSON.parse(hp[1] || 'null'); } catch (e2) {}
+      return json_({ ok: true, answer: hp[0], cached: true, sources: hs || [] });
+    }
 
     // 2) quota, atomically: two caps, per student and platform-wide
     // طلب fb (بديل السباق) بياخد حصة الطلب الأصلي اللي اتحجزت خلاص، مش حصة جديدة.
@@ -511,7 +516,7 @@ function doPostInner(e) {
     if (answer) { cache.put('lastq:' + studentId, q, 1800); memPut_(studentId, q, answer); }
     // إجابة مقطوعة (مفيهاش سطر المصدر) مش تتخزن — كانت بتفضل ٦ ساعات ناقصة للكل.
     var looksWhole = !!(answer && /المصدر/.test(answer) && !isGeneric_(answer));
-    if (answer && looksWhole && !gen.noCache) cache.put(ck, answer, CACHE_SECONDS);
+    if (answer && looksWhole && !gen.noCache) cache.put(ck, answer + '\u0001' + JSON.stringify(sourcesOf_(chunks)), CACHE_SECONDS);
     return json_({ ok: true, answer: answer, provider: gen.provider || '', geminiError: answer ? undefined : gen.error, sources: sourcesOf_(chunks) });
   } catch (err) {
     return json_({ ok: false, error: 'server', detail: String(err).slice(0, 200) });
@@ -960,6 +965,17 @@ function retrieve_(q, k) {
   }
   if (!anchors.length) { LAST_NEAR_ = []; return []; }
 
+  // كلمة في السؤال مش موجودة في الفهرس خالص وملهاش مرادف موجود = الكتب مش بتغطي الموضوع.
+  var unknown = [];
+  qw.forEach(function (t) {
+    if (t.length < 4 || GENERIC_.indexOf(t) > -1) return;
+    if ((post[t] || []).length) return;
+    var syn = SYN_[t] || [];
+    for (var i = 0; i < syn.length; i++) { if ((post[syn[i]] || []).length) return; }
+    unknown.push(t);
+  });
+  if (unknown.length) { LAST_NEAR_ = []; return []; }
+
   var anchorSet = {};
   anchors.forEach(function (a) { anchorSet[a.t] = 1; });
   var cand = {};
@@ -997,11 +1013,13 @@ function retrieve_(q, k) {
   list.sort(function (a, b) { return b.score - a.score; });
   LAST_NEAR_ = list.slice(0, 8);
 
-  var out = [], per = {};
+  var out = [], per = {}, topBook = list.length ? (list[0].book || '?') : '?';
   for (var i = 0; i < list.length && out.length < k; i++) {
     if ((list[i].score || 0) < MIN_TOP_) break;
     var bk = list[i].book || '?';
     if ((per[bk] || 0) >= 2) continue;
+    // كتاب تاني مش مصدر إلا لو سكوره قريب من الأول — المصدر لازم يبقى من نفس الكتاب اللي بنجاوب منه.
+    if (bk !== topBook && (list[i].score || 0) < 0.75 * (list[0].score || 0)) continue;
     per[bk] = (per[bk] || 0) + 1;
     out.push(list[i]);
   }
